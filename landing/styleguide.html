@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kenweave | Design System & Style Guide</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+    
+    <!-- Style guide specific overrides -->
+    <style>
+        .hex-code {
+            display: inline-block;
+            margin-top: 6px;
+            padding: 2px 6px;
+            background: var(--bg-body);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            font-family: 'Space Grotesk', monospace;
+            font-size: 0.75rem;
+            color: var(--text-main);
+            letter-spacing: 0.5px;
+        }
+    </style>
+
+    <!-- Theme Detection Script -->
+    <script>
+        (function () {
+            const KEY = 'theme';
+            const getStored = function () { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
+            const setStored = function (v) { try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked (e.g. private mode) */ } };
+            const apply = function (t) { document.documentElement.setAttribute('data-theme', t); };
+            const current = function () { return document.documentElement.getAttribute('data-theme'); };
+
+            let s = getStored();
+            if (s !== 'light' && s !== 'dark') {
+                s = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            apply(s);
+
+            window.toggleTheme = function () {
+                const next = current() === 'dark' ? 'light' : 'dark';
+                apply(next);
+                setStored(next);
+            };
+
+            window.addEventListener('storage', function (e) {
+                if (e.key === KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
+                    apply(e.newValue);
+                }
+            });
+        })();
+    </script>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <a href="index.html" class="logo"><div class="logo-mark"></div>Kenweave</a>
+        <div class="nav-links">
+            <a href="https://github.com/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="index.html">Documentation</a>
+            <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle Dark Mode">
+                <!-- Sun Icon -->
+                <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <!-- Moon Icon -->
+                <svg class="moon-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <div style="margin-bottom: 4rem;">
+        <h1 style="margin:0; font-size:2.5rem; letter-spacing: -1px;">Design System</h1>
+        <p style="margin:0;">UI Library and Pattern Components</p>
+    </div>
+
+    <!-- TYPOGRAPHY -->
+    <div class="section">
+        <h2 class="section-title">Typography</h2>
+        <h1 style="font-size: 3.5rem;">Heading 1 (Space Grotesk)</h1>
+        <h2 style="font-size: 2.5rem;">Heading 2 (Space Grotesk)</h2>
+        <h3 style="font-size: 1.5rem;">Heading 3 (Space Grotesk)</h3>
+        <p style="font-size: 1.125rem; color: var(--text-main);">Body Text Main (Inter). The scoped people graph for AI agents. Private by default, one fact once, different rights per bot.</p>
+        <p>Body Text Muted (Inter). Derived relationship paths and contextual hints will never expose a hidden entity to an unauthorized bot key.</p>
+    </div>
+
+    <!-- SEMANTIC COLORS -->
+    <div class="section">
+        <h2 class="section-title">Semantic Colors</h2>
+        <div class="color-grid">
+            <div>
+                <div class="color-swatch" style="background-color: var(--primary);"></div>
+                <div class="color-label">Primary (Copper)</div>
+                <div class="color-subtext">Brand / Call to Action<br><code class="hex-code">#B45309</code></div>
+            </div>
+            <div>
+                <div class="color-swatch" style="background-color: var(--secondary);"></div>
+                <div class="color-label">Secondary (Zinc)</div>
+                <div class="color-subtext">Neutral / Background UI<br><code class="hex-code">#F4F4F5</code></div>
+            </div>
+            <div>
+                <div class="color-swatch" style="background-color: var(--info);"></div>
+                <div class="color-label">Info (Blue)</div>
+                <div class="color-subtext">Help / Notice<br><code class="hex-code">#3B82F6</code></div>
+            </div>
+            <div>
+                <div class="color-swatch" style="background-color: var(--success);"></div>
+                <div class="color-label">Success (Emerald)</div>
+                <div class="color-subtext">Complete / Go<br><code class="hex-code">#10B981</code></div>
+            </div>
+            <div>
+                <div class="color-swatch" style="background-color: var(--warning);"></div>
+                <div class="color-label">Warning (Amber)</div>
+                <div class="color-subtext">Caution / Pending<br><code class="hex-code">#F59E0B</code></div>
+            </div>
+            <div>
+                <div class="color-swatch" style="background-color: var(--danger);"></div>
+                <div class="color-label">Danger (Red)</div>
+                <div class="color-subtext">Error / Delete<br><code class="hex-code">#EF4444</code></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BUTTONS -->
+    <div class="section">
+        <h2 class="section-title">Button States</h2>
+        
+        <div class="btn-grid btn-grid-header">
+            <div>Intent</div>
+            <div>Base / Default</div>
+            <div>Active / Hover</div>
+            <div>Inactive / Disabled</div>
+        </div>
+
+        <div class="btn-grid">
+            <div class="color-label">Primary</div>
+            <div><button class="btn btn-primary">Save Config</button></div>
+            <div><button class="btn btn-primary active">Save Config</button></div>
+            <div><button class="btn btn-primary" disabled>Save Config</button></div>
+        </div>
+
+        <div class="btn-grid">
+            <div class="color-label">Secondary</div>
+            <div><button class="btn btn-secondary">Cancel</button></div>
+            <div><button class="btn btn-secondary active">Cancel</button></div>
+            <div><button class="btn btn-secondary" disabled>Cancel</button></div>
+        </div>
+
+        <div class="btn-grid">
+            <div class="color-label">Info</div>
+            <div><button class="btn btn-info">View Logs</button></div>
+            <div><button class="btn btn-info active">View Logs</button></div>
+            <div><button class="btn btn-info" disabled>View Logs</button></div>
+        </div>
+
+        <div class="btn-grid">
+            <div class="color-label">Success</div>
+            <div><button class="btn btn-success">Sync Complete</button></div>
+            <div><button class="btn btn-success active">Sync Complete</button></div>
+            <div><button class="btn btn-success" disabled>Sync Complete</button></div>
+        </div>
+
+        <div class="btn-grid">
+            <div class="color-label">Warning</div>
+            <div><button class="btn btn-warning">Regenerate Key</button></div>
+            <div><button class="btn btn-warning active">Regenerate Key</button></div>
+            <div><button class="btn btn-warning" disabled>Regenerate Key</button></div>
+        </div>
+
+        <div class="btn-grid">
+            <div class="color-label">Danger</div>
+            <div><button class="btn btn-danger">Delete Person</button></div>
+            <div><button class="btn btn-danger active">Delete Person</button></div>
+            <div><button class="btn btn-danger" disabled>Delete Person</button></div>
+        </div>
+    </div>
+
+    <!-- COMPONENTS -->
+    <div class="section">
+        <h2 class="section-title">Surface Components</h2>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
+            <div class="card">
+                <h3 style="margin-top: 0;">Global Scope Leak</h3>
+                <p>Derived relationship paths and contextual hints will never expose a hidden entity to an unauthorized bot key.</p>
+                <div style="margin-top: 1.5rem; display: flex; gap: 1rem;">
+                    <button class="btn btn-primary">Acknowledge</button>
+                    <button class="btn btn-secondary">Ignore</button>
+                </div>
+            </div>
+            
+            <div class="card" style="border-color: var(--danger);">
+                <h3 style="margin-top: 0; color: var(--danger);">Data Redaction Notice</h3>
+                <p>Executing a forget operation will leave structural placeholders while permanently deleting identifying values.</p>
+                <div style="margin-top: 1.5rem;">
+                    <button class="btn btn-danger">Execute Redaction</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+</body>
+</html>

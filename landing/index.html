@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kenweave | The Scoped People Graph</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+    
+    <!-- Theme Detection Script: Runs before rendering to prevent flashing -->
+    <script>
+        (function () {
+            const KEY = 'theme';
+            const getStored = function () { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
+            const setStored = function (v) { try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked (e.g. private mode) */ } };
+            const apply = function (t) { document.documentElement.setAttribute('data-theme', t); };
+            const current = function () { return document.documentElement.getAttribute('data-theme'); };
+
+            let s = getStored();
+            if (s !== 'light' && s !== 'dark') {
+                s = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+            }
+            apply(s);
+
+            window.toggleTheme = function () {
+                const next = current() === 'dark' ? 'light' : 'dark';
+                apply(next);
+                setStored(next);
+            };
+
+            window.addEventListener('storage', function (e) {
+                if (e.key === KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
+                    apply(e.newValue);
+                }
+            });
+        })();
+    </script>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <a href="index.html" class="logo"><img src="horizontal-logo.png" alt="Kenweave" class="logo-img"></a>
+        <div class="nav-links">
+            <a href="https://github.com/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="licensing.html">Open-Core</a>
+            <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle Dark Mode">
+                <!-- Sun Icon -->
+                <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <!-- Moon Icon -->
+                <svg class="moon-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+
+    <section class="hero" style="padding-top: 0;">
+        <div class="badge">Executive Summary</div>
+        <h1 class="hero-title">The scoped people graph for AI agents.</h1>
+        <p class="lead">Private by default, one fact once, different rights per bot.</p>
+    </section>
+
+    <div class="grid-2">
+        <div>
+            <h2 style="margin-top: 0;">The Problem</h2>
+            <p>General agent memory systems treat people as generic text chunks, pulling loose observations from chats and scattering them across vector databases. This forces duplicate data, generates hallucinated relationships, and completely fails to model complex households. More importantly, incumbent systems link access to human users rather than individual bots. For privacy-conscious users and wealth managers, granting autonomous AI agents unfiltered access to highly sensitive, unstructured family data is a non-starter.</p>
+        </div>
+        <div>
+            <h2 style="margin-top: 0;">The Solution</h2>
+            <p>Kenweave is an MCP-native, headless people store designed specifically as a secure routing layer for AI agents. It operates as a highly secure data vault that dynamically maps complex human ecosystems, tracking everything from derived kinship to time-bound household overlaps, without ever exposing the underlying data to unauthorized agents.</p>
+        </div>
+    </div>
+
+    <h2>Core Differentiators</h2>
+    <div class="card" style="margin-bottom: 3rem;">
+        <ul>
+            <li><strong>Strict Per-Agent Scopes:</strong> Permissions are mapped to the bot via API keys, not the human user, allowing a single unified graph to safely serve multiple agents (e.g., a travel bot and an estate-planning bot) with entirely different field-level read/write access.</li>
+            <li><strong>The "Leak Rule":</strong> Derived answers, relationship paths, or contextual hints never expose a hidden person or entity to an unauthorized key, ensuring zero data bleed.</li>
+            <li><strong>One Fact Once:</strong> Data is never duplicated. The graph inherently understands reverse relationships (if A is a parent to B, B is a child to A) and calculates derived kinship recursively, maintaining absolute truth across all connected agents.</li>
+            <li><strong>Audiences for Items:</strong> Specific notes or access codes can be tagged with targeted audiences (e.g., pickup), ensuring only authorized agents at the exact right time can retrieve them.</li>
+            <li><strong>Local-First Architecture:</strong> Operates completely stateless over the Model Context Protocol (MCP), capable of running air-gapped on private servers with zero cloud dependency.</li>
+        </ul>
+    </div>
+
+    <h2>Business &amp; Go-To-Market</h2>
+    <div class="grid-2">
+        <div>
+            <h3 style="margin-top: 0;">Target Markets</h3>
+            <ul>
+                <li><strong>Bootstrapped Builders &amp; AI Operators:</strong> Targeted with the open-source, free self-hosted core. This demographic values buying back time, running local-first models, and avoiding the maintenance of custom people stores, serving as the community engine for adoption.</li>
+                <li><strong>Family Offices &amp; UHNWIs:</strong> Targeted for the Enterprise paid tier. This demographic requires complex legal entity modeling (trusts, trustees, operating entities), air-gapped deployment, strict per-agent data fencing, and immutable, long-retention audit logs showing exactly which agent read which field.</li>
+            </ul>
+        </div>
+        <div>
+            <h3 style="margin-top: 0;">Business Model</h3>
+            <p>Following an open-core model, the self-hosted engine remains complete and free for single households. Revenue is generated through hosted cloud tiers for convenience, and custom Enterprise licensing for single sign-on (SSO), advanced audit logs, shared cross-user households, and secure integrations with incumbent financial APIs like Wealthbox and Salesforce.</p>
+        </div>
+    </div>
+
+    <hr style="border: 0; border-top: 1px dashed var(--border-color); margin: 4rem 0;">
+
+    <section class="hero" style="border: none; padding: 0 0 2rem 0; margin: 0;">
+        <div class="badge">Under the Hood</div>
+        <h1 class="hero-title" style="font-size: 2.5rem;">A headless data vault that speaks MCP.</h1>
+        <p class="lead">Kenweave is a stateless, MCP-native people store. Run it self-hosted behind your own gateway, or point your cloud agents at it directly. Every read and write is scoped per bot, logged, and reversible.</p>
+    </section>
+
+    <h2>Architecture &amp; Capabilities</h2>
+    <ul>
+        <li><strong>Spaces &amp; Members:</strong> Users operate in private spaces or securely shared household spaces without relying on global, universally visible "family" labels.</li>
+        <li><strong>Stateless MCP Integration:</strong> Connects seamlessly behind LiteLLM gateways or directly via cloud bots using standard OAuth 2.1 or static Bearer tokens.</li>
+        <li><strong>Time-Bound Accuracy:</strong> Understands temporal relationships, automatically resolving "who was the teacher of the child in 2024" without forcing the LLM to compare dates.</li>
+        <li><strong>Granular Audit &amp; Provenance:</strong> Every read and write is logged. Write actions track exactly which bot and which user entered the value, supporting pending proposals for cross-user changes.</li>
+        <li><strong>GDPR &amp; Privacy Features:</strong> Native support for "forget a person" redactions, replacing personal data with structural placeholders to maintain graph integrity without violating privacy rights.</li>
+    </ul>
+
+    <h2>Project Roadmap</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Phase</th>
+                <th>Focus</th>
+                <th>Key Deliverables</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>0. Foundations</strong></td>
+                <td>Data Model &amp; Rules</td>
+                <td>Postgres schema, reverse/derived relation tests, leak rule enforcement, and core MCP tools (find_person, get_person, related).</td>
+            </tr>
+            <tr>
+                <td><strong>1. First User</strong></td>
+                <td>Architecture &amp; Scopes</td>
+                <td>Full-text search, miss logs, field-level visibility scopes, pending proposals, vocabulary schemes, and read logs.</td>
+            </tr>
+            <tr>
+                <td><strong>2. Open-Source Release</strong></td>
+                <td>Community Launch</td>
+                <td>MIT/Apache-2.0 release, removal of hardcoded configs, install guides, Docker Compose, and example MCP client configurations.</td>
+            </tr>
+            <tr>
+                <td><strong>3. Hosted Service</strong></td>
+                <td>Commercialization</td>
+                <td>Multi-tenant cloud hosting, SSO/identity provider integration, encrypted spaces, usage metering, and billing.</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <footer class="site-footer">
+        <div class="footer-left">
+            <a href="index.html" class="logo"><img src="stacked-logo.png" alt="Kenweave" class="footer-logo"></a>
+            <span class="footer-copy">Open-core people graph MCP. &copy; 2026 Kenweave.</span>
+        </div>
+        <div class="footer-links">
+            <a href="index.html">Overview</a>
+            <a href="licensing.html">Open-Core &amp; Licensing</a>
+            <a href="https://github.com/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+    </footer>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,318 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap');
+
+/* 
+ * ==========================================
+ * 1. CSS VARIABLES (LIGHT MODE DEFAULT)
+ * ==========================================
+ */
+:root {
+    /* Core Backgrounds & Typography */
+    --bg-body: #ffffff;
+    --bg-surface: #fafafa;
+    --border-color: #e4e4e7;
+    --text-main: #000000;
+    --text-muted: #52525b;
+
+    /* Primary (Copper) */
+    --primary: #b45309;
+    --primary-active: #92400e;
+    --primary-inactive: #fdba74;
+    --on-primary: #ffffff;
+
+    /* Secondary (Neutral/Gray) */
+    --secondary: #f4f4f5;
+    --secondary-active: #e4e4e7;
+    --secondary-inactive: #f8fafc;
+    --on-secondary: #000000;
+    --on-secondary-inactive: #a1a1aa;
+
+    /* Info (Blue) */
+    --info: #3b82f6;
+    --info-active: #2563eb;
+    --info-inactive: #bfdbfe;
+    --on-info: #ffffff;
+
+    /* Success (Green) */
+    --success: #10b981;
+    --success-active: #059669;
+    --success-inactive: #a7f3d0;
+    --on-success: #ffffff;
+
+    /* Warning (Amber) */
+    --warning: #f59e0b;
+    --warning-active: #d97706;
+    --warning-inactive: #fde68a;
+    --on-warning: #000000;
+
+    /* Danger (Red) */
+    --danger: #ef4444;
+    --danger-active: #dc2626;
+    --danger-inactive: #fecaca;
+    --on-danger: #ffffff;
+}
+
+/* 
+ * ==========================================
+ * 2. CSS VARIABLES (DARK MODE)
+ * ==========================================
+ */
+[data-theme="dark"] {
+    /* Core Backgrounds & Typography */
+    --bg-body: #09090b;
+    --bg-surface: #18181b;
+    --border-color: #27272a;
+    --text-main: #fafafa;
+    --text-muted: #a1a1aa;
+
+    /* Primary (Copper) */
+    --primary: #b45309;
+    --primary-active: #d97706;
+    --primary-inactive: #78350f;
+    --on-primary: #ffffff;
+    --on-primary-inactive: #a1a1aa;
+
+    /* Secondary (Neutral/Gray) */
+    --secondary: #27272a;
+    --secondary-active: #3f3f46;
+    --secondary-inactive: #18181b;
+    --on-secondary: #fafafa;
+    --on-secondary-inactive: #52525b;
+
+    /* Info (Blue) */
+    --info: #2563eb;
+    --info-active: #3b82f6;
+    --info-inactive: #1e3a8a;
+    --on-info: #ffffff;
+
+    /* Success (Green) */
+    --success: #059669;
+    --success-active: #10b981;
+    --success-inactive: #064e3b;
+    --on-success: #ffffff;
+
+    /* Warning (Amber) */
+    --warning: #d97706;
+    --warning-active: #f59e0b;
+    --warning-inactive: #78350f;
+    --on-warning: #ffffff;
+
+    /* Danger (Red) */
+    --danger: #dc2626;
+    --danger-active: #ef4444;
+    --danger-inactive: #7f1d1d;
+    --on-danger: #ffffff;
+}
+
+/* 
+ * ==========================================
+ * 3. BASE STYLES & TYPOGRAPHY
+ * ==========================================
+ */
+body {
+    margin: 0;
+    font-family: 'Inter', sans-serif;
+    background-color: var(--bg-body);
+    color: var(--text-main);
+    line-height: 1.7;
+    transition: background-color 0.3s, color 0.3s;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    font-family: 'Space Grotesk', sans-serif;
+    margin-top: 2rem;
+    margin-bottom: 1rem;
+    color: var(--text-main);
+    letter-spacing: -0.02em;
+}
+
+p { color: var(--text-muted); margin-bottom: 1.5rem; }
+ul { color: var(--text-muted); padding-left: 1.5rem; margin-bottom: 1.5rem; }
+li { margin-bottom: 0.75rem; }
+strong { color: var(--text-main); }
+
+.container { max-width: 1000px; margin: 0 auto; padding: 2rem; }
+
+/* 
+ * ==========================================
+ * 4. HEADER & NAV
+ * ==========================================
+ */
+header { 
+    display: flex; 
+    justify-content: space-between; 
+    align-items: center; 
+    padding: 1rem 0 1.5rem 0; 
+    border-bottom: 1px solid var(--border-color); 
+    margin-bottom: 3rem; 
+}
+
+.logo { 
+    font-family: 'Space Grotesk', sans-serif; 
+    font-size: 1.5rem; 
+    font-weight: 700; 
+    letter-spacing: -1px; 
+    display: flex; 
+    align-items: center; 
+    gap: 8px; 
+    color: var(--text-main);
+    text-decoration: none;
+}
+
+.logo-mark { width: 24px; height: 24px; background: var(--primary); border-radius: 4px; }
+.logo-img { height: 112px; width: auto; display: block; border-radius: 6px; }
+.footer-logo { height: 48px; width: auto; display: block; }
+
+.nav-links {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+}
+
+.nav-links a {
+    color: var(--text-muted);
+    text-decoration: none;
+    font-weight: 500;
+    transition: color 0.2s;
+}
+
+.nav-links a:hover { color: var(--text-main); }
+
+/* Theme Toggle Button & SVG Logic */
+.theme-toggle { 
+    background: transparent; 
+    border: 1px solid var(--border-color); 
+    color: var(--text-main); 
+    padding: 0.5rem; 
+    border-radius: 6px; 
+    cursor: pointer; 
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s;
+}
+
+.theme-toggle:hover { background: var(--secondary); }
+
+/* Default to Light Mode: Show Moon, Hide Sun */
+.theme-toggle .sun-icon { display: none; }
+.theme-toggle .moon-icon { display: block; }
+
+/* Dark Mode: Show Sun, Hide Moon */
+[data-theme="dark"] .theme-toggle .sun-icon { display: block; }
+[data-theme="dark"] .theme-toggle .moon-icon { display: none; }
+
+/* 
+ * ==========================================
+ * 5. LAYOUT COMPONENTS
+ * ==========================================
+ */
+.hero { padding: 2rem 0 4rem 0; text-align: left; border-bottom: 1px dashed var(--border-color); margin-bottom: 3rem; }
+.badge { display: inline-block; background: rgba(180, 83, 9, 0.1); color: var(--primary); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; padding: 0.35rem 0.75rem; border-radius: 9999px; margin-bottom: 1.5rem; }
+h1.hero-title { font-size: 3.5rem; font-weight: 700; margin: 0 0 1.25rem 0; line-height: 1.1; max-width: 850px; }
+p.lead { font-size: 1.25rem; color: var(--text-muted); max-width: 700px; margin-bottom: 2.5rem; }
+
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; margin-bottom: 3rem; }
+.card { padding: 2rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 12px; }
+.card h3 { margin-top: 0; font-size: 1.25rem; }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; margin-bottom: 3rem; text-align: left; }
+th, td { padding: 1rem; border: 1px solid var(--border-color); color: var(--text-muted); }
+th { font-family: 'Space Grotesk', sans-serif; color: var(--text-main); background-color: var(--bg-surface); font-weight: 700; }
+
+/* 
+ * ==========================================
+ * 6. BUTTONS (For Style Guide)
+ * ==========================================
+ */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Inter', sans-serif;
+    font-weight: 500;
+    padding: 0.625rem 1.25rem;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-size: 0.875rem;
+    text-decoration: none;
+}
+.btn-primary { background-color: var(--primary); color: var(--on-primary); }
+.btn-primary:hover, .btn-primary.active { background-color: var(--primary-active); }
+.btn-primary:disabled, .btn-primary.inactive { background-color: var(--primary-inactive); color: var(--on-primary-inactive, var(--on-primary)); cursor: not-allowed; opacity: 0.8; }
+.btn-secondary { background-color: var(--secondary); color: var(--on-secondary); border: 1px solid var(--border-color); }
+.btn-secondary:hover, .btn-secondary.active { background-color: var(--secondary-active); }
+.btn-secondary:disabled, .btn-secondary.inactive { background-color: var(--secondary-inactive); color: var(--on-secondary-inactive); cursor: not-allowed; }
+.btn-info { background-color: var(--info); color: var(--on-info); }
+.btn-info:hover, .btn-info.active { background-color: var(--info-active); }
+.btn-info:disabled, .btn-info.inactive { background-color: var(--info-inactive); cursor: not-allowed; }
+.btn-success { background-color: var(--success); color: var(--on-success); }
+.btn-success:hover, .btn-success.active { background-color: var(--success-active); }
+.btn-success:disabled, .btn-success.inactive { background-color: var(--success-inactive); cursor: not-allowed; }
+.btn-warning { background-color: var(--warning); color: var(--on-warning); }
+.btn-warning:hover, .btn-warning.active { background-color: var(--warning-active); }
+.btn-warning:disabled, .btn-warning.inactive { background-color: var(--warning-inactive); cursor: not-allowed; opacity: 0.8; }
+.btn-danger { background-color: var(--danger); color: var(--on-danger); }
+.btn-danger:hover, .btn-danger.active { background-color: var(--danger-active); }
+.btn-danger:disabled, .btn-danger.inactive { background-color: var(--danger-inactive); cursor: not-allowed; }
+
+/* Style Guide Specific */
+.section { padding-bottom: 3rem; margin-bottom: 3rem; border-bottom: 1px dashed var(--border-color); }
+.section:last-child { border-bottom: none; }
+.section-title { font-size: 1.5rem; font-weight: 700; margin-bottom: 2rem; margin-top: 0; text-transform: uppercase; letter-spacing: 1px; color: var(--text-main); }
+.btn-grid { display: grid; grid-template-columns: 150px repeat(3, 1fr); gap: 1rem; align-items: center; margin-bottom: 1rem; }
+.btn-grid-header { font-weight: 600; font-size: 0.875rem; color: var(--text-muted); }
+.color-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1.5rem; }
+.color-swatch { height: 80px; border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 0.5rem; }
+.color-label { font-size: 0.875rem; font-family: 'Space Grotesk', sans-serif; font-weight: 700; color: var(--text-main); }
+.color-subtext { font-size: 0.75rem; color: var(--text-muted); }
+
+
+/* 
+ * ==========================================
+ * 7. FOOTER
+ * ==========================================
+ */
+.site-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    padding: 2.5rem 0 1rem 0;
+    margin-top: 4rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.footer-left {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.footer-copy {
+    font-size: 0.875rem;
+    color: var(--text-muted);
+}
+
+.footer-links {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    flex-wrap: wrap;
+}
+
+.footer-links a {
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.875rem;
+    font-weight: 500;
+    transition: color 0.2s;
+}
+
+.footer-links a:hover {
+    color: var(--text-main);
+}
