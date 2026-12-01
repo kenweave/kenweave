@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The public pages of kenweave.com. Add a page here when you add one to the
+     site, and copy the new file in the Dockerfile of the deploy. No <lastmod>:
+     Google ignores it unless it stays accurate. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://kenweave.com/</loc>
+  </url>
+  <url>
+    <loc>https://kenweave.com/licensing.html</loc>
+  </url>
+</urlset>
