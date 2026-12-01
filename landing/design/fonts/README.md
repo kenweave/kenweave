@@ -33,21 +33,21 @@ Do these steps if you need more characters or weights. The tools are in `require
 
    ```bash
    fonttools varLib.instancer InterVariable.woff2 opsz=14 wght=400:700 -o Inter-inst.ttf
-   pyftsubset Inter-inst.ttf --unicodes="$U" --flavor=woff2 --output-file=landing/fonts/Inter-latin.woff2
+   pyftsubset Inter-inst.ttf --unicodes="$U" --flavor=woff2 --output-file=landing/design/fonts/Inter-latin.woff2
    ```
 
 5. Build the Space Grotesk file:
 
    ```bash
    fonttools varLib.instancer "SpaceGrotesk[wght].woff2" wght=500:700 -o SG-inst.ttf
-   pyftsubset SG-inst.ttf --unicodes="$U" --flavor=woff2 --output-file=landing/fonts/SpaceGrotesk-latin.woff2
+   pyftsubset SG-inst.ttf --unicodes="$U" --flavor=woff2 --output-file=landing/design/fonts/SpaceGrotesk-latin.woff2
    ```
 
 6. Build the Hebrew file:
 
    ```bash
    fonttools varLib.instancer "NotoSansHebrew[wght].ttf" wght=400:700 -o Hebrew-inst.ttf
-   pyftsubset Hebrew-inst.ttf --unicodes="U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F" --flavor=woff2 --output-file=landing/fonts/NotoSansHebrew-hebrew.woff2
+   pyftsubset Hebrew-inst.ttf --unicodes="U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F" --flavor=woff2 --output-file=landing/design/fonts/NotoSansHebrew-hebrew.woff2
    ```
 
 7. If you changed a weight range, change `font-weight` in the `@font-face` rule in `style.css` to match.

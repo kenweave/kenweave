@@ -5,13 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kenweave | Design System &amp; Style Guide</title>
     <!-- partial:head -->
+    <link rel="stylesheet" href="design/tokens.css">
+    <link rel="stylesheet" href="design/components.css">
     <link rel="stylesheet" href="style.css">
-    <link rel="preload" href="fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="design/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="design/fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
     <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
-    <script src="theme.js"></script>
+    <script src="design/theme.js"></script>
     <!-- Link previews (Open Graph): the same on every page. The per-page title,
          description and URL are in each page, next to its <title>. -->
     <meta property="og:type" content="website">
@@ -30,8 +32,8 @@
     <!-- partial:header -->
     <header>
         <a href="index.html" class="logo">
-            <img src="horizontal-logo-light.webp" alt="Kenweave" class="logo-img logo-light" width="640" height="226" loading="lazy">
-            <img src="horizontal-logo-dark.webp" alt="Kenweave" class="logo-img logo-dark" width="640" height="226" loading="lazy">
+            <img src="design/horizontal-logo-light.webp" alt="Kenweave" class="logo-img logo-light" width="640" height="226" loading="lazy">
+            <img src="design/horizontal-logo-dark.webp" alt="Kenweave" class="logo-img logo-dark" width="640" height="226" loading="lazy">
         </a>
         <div class="nav-links">
             <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -187,13 +189,109 @@
         </div>
     </div>
 
+    <!-- FORMS -->
+    <div class="section">
+        <h2 class="section-title">Forms</h2>
+        <div class="surface-grid">
+            <div>
+                <div class="field">
+                    <label for="sg-name">Name</label>
+                    <input class="input" id="sg-name" type="text" value="Ada Lovelace">
+                    <p class="help">Help text sits under the control.</p>
+                </div>
+                <div class="field">
+                    <label for="sg-kind">Kind</label>
+                    <select class="select" id="sg-kind">
+                        <option>Person</option>
+                        <option>Household</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="sg-note">Note</label>
+                    <textarea class="textarea" id="sg-note">A note of several lines.</textarea>
+                </div>
+            </div>
+            <div>
+                <div class="field">
+                    <label for="sg-bad">Invalid field</label>
+                    <input class="input invalid" id="sg-bad" type="text" value="Wrong value">
+                </div>
+                <div class="field">
+                    <label for="sg-off">Disabled field</label>
+                    <input class="input" id="sg-off" type="text" value="Read only" disabled>
+                </div>
+                <fieldset class="fieldset">
+                    <legend>Options</legend>
+                    <label class="checkbox"><input type="checkbox" checked> Keep a copy</label>
+                </fieldset>
+                <button type="button" class="btn btn-primary">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ALERTS AND PILLS -->
+    <div class="section">
+        <h2 class="section-title">Alerts and Pills</h2>
+        <p class="alert alert-success">Success: the person is saved.</p>
+        <p class="alert alert-error">Error: the key cannot see this person.</p>
+        <p class="alert alert-warning">Warning: this action cannot be undone.</p>
+        <p class="alert alert-info">Info: the review is due in three days.</p>
+        <p>
+            <span class="pill">Neutral</span>
+            <span class="pill pill-primary">Primary</span>
+            <span class="pill pill-success">Success</span>
+            <span class="pill pill-warning">Warning</span>
+            <span class="pill pill-danger">Danger</span>
+        </p>
+    </div>
+
+    <!-- TABLES AND DEFINITION LIST -->
+    <div class="section">
+        <h2 class="section-title">Tables and Definition List</h2>
+        <table class="table">
+            <thead><tr><th>Name</th><th>Kind</th><th>Updated</th></tr></thead>
+            <tbody>
+                <tr><td>Ada Lovelace</td><td>Person</td><td>2026-11-30</td></tr>
+                <tr><td>שרה כהן</td><td>Person</td><td>2026-11-29</td></tr>
+            </tbody>
+        </table>
+        <table class="table table-compact">
+            <thead><tr><th>Name</th><th>Kind</th><th>Updated</th></tr></thead>
+            <tbody>
+                <tr><td>Ada Lovelace</td><td>Person</td><td>2026-11-30</td></tr>
+                <tr><td>Smith family</td><td>Household</td><td>2026-11-28</td></tr>
+            </tbody>
+        </table>
+        <dl class="dl">
+            <dt>Name</dt><dd>Ada Lovelace</dd>
+            <dt>Born</dt><dd>1815-12-10</dd>
+            <dt>Labels</dt><dd><span class="pill">family</span> <span class="pill">work</span></dd>
+        </dl>
+    </div>
+
+    <!-- NAV BAR -->
+    <div class="section">
+        <h2 class="section-title">Nav Bar</h2>
+        <nav class="navbar" aria-label="Example">
+            <a href="index.html" class="navbar-brand">
+                <img src="design/horizontal-logo-light.webp" alt="Kenweave" class="logo-light" width="640" height="226" loading="lazy">
+                <img src="design/horizontal-logo-dark.webp" alt="Kenweave" class="logo-dark" width="640" height="226" loading="lazy">
+            </a>
+            <div class="navbar-links">
+                <a href="styleguide.html" aria-current="page">People</a>
+                <a href="styleguide.html">Households</a>
+                <a href="styleguide.html">Review</a>
+            </div>
+            <div class="navbar-end"><span>key: example</span></div>
+        </nav>
+    </div>
 
     <!-- partial:footer -->
     <footer class="site-footer">
         <div class="footer-left">
             <a href="index.html" class="logo">
-                <img src="stacked-logo-light.webp" alt="Kenweave" class="footer-logo logo-light" width="180" height="144" loading="lazy">
-                <img src="stacked-logo-dark.webp" alt="Kenweave" class="footer-logo logo-dark" width="180" height="144" loading="lazy">
+                <img src="design/stacked-logo-light.webp" alt="Kenweave" class="footer-logo logo-light" width="180" height="144" loading="lazy">
+                <img src="design/stacked-logo-dark.webp" alt="Kenweave" class="footer-logo logo-dark" width="180" height="144" loading="lazy">
             </a>
             <span class="footer-copy">Open-core people graph MCP. &copy; 2026 Kenweave.</span>
         </div>
