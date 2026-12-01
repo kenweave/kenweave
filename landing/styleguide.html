@@ -14,21 +14,6 @@
     <script src="theme.js"></script>
     <!-- /partial:head -->
 
-    <!-- Style guide specific overrides -->
-    <style>
-        .hex-code {
-            display: inline-block;
-            margin-top: 6px;
-            padding: 2px 6px;
-            background: var(--bg-body);
-            border: 1px solid var(--border-color);
-            border-radius: 4px;
-            font-family: 'Space Grotesk', monospace;
-            font-size: 0.75rem;
-            color: var(--text-main);
-            letter-spacing: 0.5px;
-        }
-    </style>
 </head>
 <body>
 
@@ -64,18 +49,18 @@
     </header>
     <!-- /partial:header -->
 
-    <div style="margin-bottom: 4rem;">
-        <h1 style="margin:0; font-size:2.5rem; letter-spacing: -1px;">Design System</h1>
-        <p style="margin:0;">UI Library and Pattern Components</p>
+    <div class="mb-4">
+        <h1 class="styleguide-title">Design System</h1>
+        <p class="m-0">UI Library and Pattern Components</p>
     </div>
 
     <!-- TYPOGRAPHY -->
     <div class="section">
         <h2 class="section-title">Typography</h2>
-        <h1 style="font-size: 3.5rem;">Heading 1 (Space Grotesk)</h1>
-        <h2 style="font-size: 2.5rem;">Heading 2 (Space Grotesk)</h2>
-        <h3 style="font-size: 1.5rem;">Heading 3 (Space Grotesk)</h3>
-        <p style="font-size: 1.125rem; color: var(--text-main);">Body Text Main (Inter). The scoped people graph for AI agents. Private by default, one fact once, different rights per bot.</p>
+        <h1 class="sample-h1">Heading 1 (Space Grotesk)</h1>
+        <h2 class="sample-h2">Heading 2 (Space Grotesk)</h2>
+        <h3 class="sample-h3">Heading 3 (Space Grotesk)</h3>
+        <p class="sample-body">Body Text Main (Inter). The scoped people graph for AI agents. Private by default, one fact once, different rights per bot.</p>
         <p>Body Text Muted (Inter). Derived relationship paths and contextual hints will never expose a hidden entity to an unauthorized bot key.</p>
     </div>
 
@@ -84,32 +69,32 @@
         <h2 class="section-title">Semantic Colors</h2>
         <div class="color-grid">
             <div>
-                <div class="color-swatch" style="background-color: var(--primary);"></div>
+                <div class="color-swatch swatch-primary"></div>
                 <div class="color-label">Primary (Copper)</div>
                 <div class="color-subtext">Brand / Call to Action<br><code class="hex-code">#B45309</code></div>
             </div>
             <div>
-                <div class="color-swatch" style="background-color: var(--secondary);"></div>
+                <div class="color-swatch swatch-secondary"></div>
                 <div class="color-label">Secondary (Zinc)</div>
                 <div class="color-subtext">Neutral / Background UI<br><code class="hex-code">#F4F4F5</code></div>
             </div>
             <div>
-                <div class="color-swatch" style="background-color: var(--info);"></div>
+                <div class="color-swatch swatch-info"></div>
                 <div class="color-label">Info (Blue)</div>
                 <div class="color-subtext">Help / Notice<br><code class="hex-code">#3B82F6</code></div>
             </div>
             <div>
-                <div class="color-swatch" style="background-color: var(--success);"></div>
+                <div class="color-swatch swatch-success"></div>
                 <div class="color-label">Success (Emerald)</div>
                 <div class="color-subtext">Complete / Go<br><code class="hex-code">#10B981</code></div>
             </div>
             <div>
-                <div class="color-swatch" style="background-color: var(--warning);"></div>
+                <div class="color-swatch swatch-warning"></div>
                 <div class="color-label">Warning (Amber)</div>
                 <div class="color-subtext">Caution / Pending<br><code class="hex-code">#F59E0B</code></div>
             </div>
             <div>
-                <div class="color-swatch" style="background-color: var(--danger);"></div>
+                <div class="color-swatch swatch-danger"></div>
                 <div class="color-label">Danger (Red)</div>
                 <div class="color-subtext">Error / Delete<br><code class="hex-code">#EF4444</code></div>
             </div>
@@ -173,20 +158,20 @@
     <!-- COMPONENTS -->
     <div class="section">
         <h2 class="section-title">Surface Components</h2>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
+        <div class="surface-grid">
             <div class="card">
-                <h3 style="margin-top: 0;">Global Scope Leak</h3>
+                <h3 class="mt-0">Global Scope Leak</h3>
                 <p>Derived relationship paths and contextual hints will never expose a hidden entity to an unauthorized bot key.</p>
-                <div style="margin-top: 1.5rem; display: flex; gap: 1rem;">
+                <div class="btn-row">
                     <button type="button" class="btn btn-primary">Acknowledge</button>
                     <button type="button" class="btn btn-secondary">Ignore</button>
                 </div>
             </div>
 
-            <div class="card" style="border-color: var(--danger);">
-                <h3 style="margin-top: 0; color: var(--danger);">Data Redaction Notice</h3>
+            <div class="card card-danger">
+                <h3 class="mt-0 text-danger">Data Redaction Notice</h3>
                 <p>Executing a forget operation will leave structural placeholders while permanently deleting identifying values.</p>
-                <div style="margin-top: 1.5rem;">
+                <div class="mt-1-5">
                     <button type="button" class="btn btn-danger">Execute Redaction</button>
                 </div>
             </div>
