@@ -1,0 +1,9 @@
+# Tool configuration. The [project] table follows when the Python package lands.
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+# Pyflakes, pycodestyle, import order, pyupgrade, bugbear, simplify.
+select = ["F", "E", "W", "I", "UP", "B", "SIM"]

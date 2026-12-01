@@ -1,4 +1,59 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap');
+/*
+ * ==========================================
+ * 0. FONTS (self-hosted, SIL OFL 1.1, licenses in fonts/)
+ * ==========================================
+ * Served from this site so a page view sends nothing to a third party.
+ * Each file is a variable font cut down to Latin and to the weights we use
+ * (how: fonts/README.md). Widen font-weight here only after rebuilding the
+ * file with that range, or the browser fakes the missing weights.
+ * unicode-range tells the browser which characters each file covers, so a
+ * file for another script (Hebrew) can sit next to it and only downloads
+ * when a page contains that script.
+ */
+@font-face {
+    font-family: Inter;
+    src: url('fonts/Inter-latin.woff2') format('woff2');
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0000-00FF, U+0100-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2000-206F, U+20A0-20C0, U+2113, U+2122, U+2191, U+2193, U+2212, U+2215, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    src: url('fonts/SpaceGrotesk-latin.woff2') format('woff2');
+    font-weight: 500 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0000-00FF, U+0100-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2000-206F, U+20A0-20C0, U+2113, U+2122, U+2191, U+2193, U+2212, U+2215, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD;
+}
+
+/*
+ * Hebrew: Inter and Space Grotesk have no Hebrew letters. Noto Sans Hebrew
+ * fills in under both family names, for Hebrew characters only, so the
+ * font-family rules below stay unchanged. Not preloaded: it downloads only
+ * on a page that contains Hebrew. The range leaves out the punctuation and
+ * the shekel sign, which the Latin files already cover.
+ */
+@font-face {
+    font-family: Inter;
+    src: url('fonts/NotoSansHebrew-hebrew.woff2') format('woff2');
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0590-05FF, U+25CC, U+FB1D-FB4F;
+}
+
+/* font-weight must equal the Latin face's (500 700). Chrome merges faces of
+ * one family by unicode-range only when their descriptors match exactly. */
+@font-face {
+    font-family: 'Space Grotesk';
+    src: url('fonts/NotoSansHebrew-hebrew.woff2') format('woff2');
+    font-weight: 500 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0590-05FF, U+25CC, U+FB1D-FB4F;
+}
 
 /* 
  * ==========================================
@@ -7,48 +62,48 @@
  */
 :root {
     /* Core Backgrounds & Typography */
-    --bg-body: #ffffff;
+    --bg-body: #fff;
     --bg-surface: #fafafa;
     --border-color: #e4e4e7;
-    --text-main: #000000;
+    --text-main: #000;
     --text-muted: #52525b;
 
     /* Primary (Copper) */
     --primary: #b45309;
     --primary-active: #92400e;
     --primary-inactive: #fdba74;
-    --on-primary: #ffffff;
+    --on-primary: #fff;
 
     /* Secondary (Neutral/Gray) */
     --secondary: #f4f4f5;
     --secondary-active: #e4e4e7;
     --secondary-inactive: #f8fafc;
-    --on-secondary: #000000;
+    --on-secondary: #000;
     --on-secondary-inactive: #a1a1aa;
 
     /* Info (Blue) */
     --info: #3b82f6;
     --info-active: #2563eb;
     --info-inactive: #bfdbfe;
-    --on-info: #ffffff;
+    --on-info: #fff;
 
     /* Success (Green) */
     --success: #10b981;
     --success-active: #059669;
     --success-inactive: #a7f3d0;
-    --on-success: #ffffff;
+    --on-success: #fff;
 
     /* Warning (Amber) */
     --warning: #f59e0b;
     --warning-active: #d97706;
     --warning-inactive: #fde68a;
-    --on-warning: #000000;
+    --on-warning: #000;
 
     /* Danger (Red) */
     --danger: #ef4444;
     --danger-active: #dc2626;
     --danger-inactive: #fecaca;
-    --on-danger: #ffffff;
+    --on-danger: #fff;
 }
 
 /* 
@@ -68,7 +123,7 @@
     --primary: #b45309;
     --primary-active: #d97706;
     --primary-inactive: #78350f;
-    --on-primary: #ffffff;
+    --on-primary: #fff;
     --on-primary-inactive: #a1a1aa;
 
     /* Secondary (Neutral/Gray) */
@@ -82,25 +137,25 @@
     --info: #2563eb;
     --info-active: #3b82f6;
     --info-inactive: #1e3a8a;
-    --on-info: #ffffff;
+    --on-info: #fff;
 
     /* Success (Green) */
     --success: #059669;
     --success-active: #10b981;
     --success-inactive: #064e3b;
-    --on-success: #ffffff;
+    --on-success: #fff;
 
     /* Warning (Amber) */
     --warning: #d97706;
     --warning-active: #f59e0b;
     --warning-inactive: #78350f;
-    --on-warning: #ffffff;
+    --on-warning: #fff;
 
     /* Danger (Red) */
     --danger: #dc2626;
     --danger-active: #ef4444;
     --danger-inactive: #7f1d1d;
-    --on-danger: #ffffff;
+    --on-danger: #fff;
 }
 
 /* 
@@ -110,7 +165,7 @@
  */
 body {
     margin: 0;
-    font-family: 'Inter', sans-serif;
+    font-family: Inter, system-ui, sans-serif;
     background-color: var(--bg-body);
     color: var(--text-main);
     line-height: 1.7;
@@ -118,7 +173,7 @@ body {
 }
 
 h1, h2, h3, h4, h5, h6 {
-    font-family: 'Space Grotesk', sans-serif;
+    font-family: 'Space Grotesk', system-ui, sans-serif;
     margin-top: 2rem;
     margin-bottom: 1rem;
     color: var(--text-main);
@@ -141,13 +196,13 @@ header {
     display: flex; 
     justify-content: space-between; 
     align-items: center; 
-    padding: 1rem 0 1.5rem 0; 
+    padding: 1rem 0 1.5rem; 
     border-bottom: 1px solid var(--border-color); 
     margin-bottom: 3rem; 
 }
 
 .logo { 
-    font-family: 'Space Grotesk', sans-serif; 
+    font-family: 'Space Grotesk', system-ui, sans-serif; 
     font-size: 1.5rem; 
     font-weight: 700; 
     letter-spacing: -1px; 
@@ -158,9 +213,14 @@ header {
     text-decoration: none;
 }
 
-.logo-mark { width: 24px; height: 24px; background: var(--primary); border-radius: 4px; }
-.logo-img { height: 112px; width: auto; display: block; border-radius: 6px; }
+.logo-img { height: 112px; width: auto; display: block; }
 .footer-logo { height: 48px; width: auto; display: block; }
+
+/* Each logo has a light and a dark variant (transparent background).
+ * Show the one for the active theme. Both <img> tags use loading="lazy",
+ * so the browser skips the hidden one and fetches only the visible one. */
+html:not([data-theme="dark"]) .logo-dark { display: none; }
+[data-theme="dark"] .logo-light { display: none; }
 
 .nav-links {
     display: flex;
@@ -206,9 +266,9 @@ header {
  * 5. LAYOUT COMPONENTS
  * ==========================================
  */
-.hero { padding: 2rem 0 4rem 0; text-align: left; border-bottom: 1px dashed var(--border-color); margin-bottom: 3rem; }
-.badge { display: inline-block; background: rgba(180, 83, 9, 0.1); color: var(--primary); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; padding: 0.35rem 0.75rem; border-radius: 9999px; margin-bottom: 1.5rem; }
-h1.hero-title { font-size: 3.5rem; font-weight: 700; margin: 0 0 1.25rem 0; line-height: 1.1; max-width: 850px; }
+.hero { padding: 2rem 0 4rem; text-align: left; border-bottom: 1px dashed var(--border-color); margin-bottom: 3rem; }
+.badge { display: inline-block; background: rgb(180 83 9 / 10%); color: var(--primary); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; padding: 0.35rem 0.75rem; border-radius: 9999px; margin-bottom: 1.5rem; }
+h1.hero-title { font-size: 3.5rem; font-weight: 700; margin: 0 0 1.25rem; line-height: 1.1; max-width: 850px; }
 p.lead { font-size: 1.25rem; color: var(--text-muted); max-width: 700px; margin-bottom: 2.5rem; }
 
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; margin-bottom: 3rem; }
@@ -218,7 +278,7 @@ p.lead { font-size: 1.25rem; color: var(--text-muted); max-width: 700px; margin-
 /* Tables */
 table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; margin-bottom: 3rem; text-align: left; }
 th, td { padding: 1rem; border: 1px solid var(--border-color); color: var(--text-muted); }
-th { font-family: 'Space Grotesk', sans-serif; color: var(--text-main); background-color: var(--bg-surface); font-weight: 700; }
+th { font-family: 'Space Grotesk', system-ui, sans-serif; color: var(--text-main); background-color: var(--bg-surface); font-weight: 700; }
 
 /* 
  * ==========================================
@@ -229,7 +289,7 @@ th { font-family: 'Space Grotesk', sans-serif; color: var(--text-main); backgrou
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-family: 'Inter', sans-serif;
+    font-family: Inter, system-ui, sans-serif;
     font-weight: 500;
     padding: 0.625rem 1.25rem;
     border-radius: 8px;
@@ -266,7 +326,7 @@ th { font-family: 'Space Grotesk', sans-serif; color: var(--text-main); backgrou
 .btn-grid-header { font-weight: 600; font-size: 0.875rem; color: var(--text-muted); }
 .color-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1.5rem; }
 .color-swatch { height: 80px; border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 0.5rem; }
-.color-label { font-size: 0.875rem; font-family: 'Space Grotesk', sans-serif; font-weight: 700; color: var(--text-main); }
+.color-label { font-size: 0.875rem; font-family: 'Space Grotesk', system-ui, sans-serif; font-weight: 700; color: var(--text-main); }
 .color-subtext { font-size: 0.75rem; color: var(--text-muted); }
 
 
@@ -281,7 +341,7 @@ th { font-family: 'Space Grotesk', sans-serif; color: var(--text-main); backgrou
     align-items: center;
     flex-wrap: wrap;
     gap: 1.5rem;
-    padding: 2.5rem 0 1rem 0;
+    padding: 2.5rem 0 1rem;
     margin-top: 4rem;
     border-top: 1px solid var(--border-color);
 }
@@ -315,4 +375,22 @@ th { font-family: 'Space Grotesk', sans-serif; color: var(--text-main); backgrou
 
 .footer-links a:hover {
     color: var(--text-main);
+}
+
+/* 
+ * ==========================================
+ * 8. SMALL SCREENS
+ * ==========================================
+ * Minimal: the site targets desktop. These rules only stop the layout from
+ * breaking on a phone (two cramped columns, a huge logo, a wide table).
+ */
+@media (width <= 700px) {
+    .container { padding: 1.25rem; }
+    header { flex-wrap: wrap; gap: 1rem; margin-bottom: 2rem; }
+    .logo-img { height: 72px; }
+    h1.hero-title { font-size: 2.25rem; }
+    .grid-2 { grid-template-columns: 1fr; gap: 1.5rem; }
+
+    /* Let the roadmap and licensing tables scroll sideways instead of overflowing the page. */
+    table { display: block; overflow-x: auto; }
 }

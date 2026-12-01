@@ -4,49 +4,29 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kenweave | The Scoped People Graph</title>
+    <!-- partial:head -->
     <link rel="stylesheet" href="style.css">
+    <link rel="preload" href="fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
     <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
-    
-    <!-- Theme Detection Script: Runs before rendering to prevent flashing -->
-    <script>
-        (function () {
-            const KEY = 'theme';
-            const getStored = function () { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
-            const setStored = function (v) { try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked (e.g. private mode) */ } };
-            const apply = function (t) { document.documentElement.setAttribute('data-theme', t); };
-            const current = function () { return document.documentElement.getAttribute('data-theme'); };
-
-            let s = getStored();
-            if (s !== 'light' && s !== 'dark') {
-                s = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-            }
-            apply(s);
-
-            window.toggleTheme = function () {
-                const next = current() === 'dark' ? 'light' : 'dark';
-                apply(next);
-                setStored(next);
-            };
-
-            window.addEventListener('storage', function (e) {
-                if (e.key === KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
-                    apply(e.newValue);
-                }
-            });
-        })();
-    </script>
+    <script src="theme.js"></script>
+    <!-- /partial:head -->
 </head>
 <body>
 
 <div class="container">
+    <!-- partial:header -->
     <header>
-        <a href="index.html" class="logo"><img src="horizontal-logo.png" alt="Kenweave" class="logo-img"></a>
+        <a href="index.html" class="logo">
+            <img src="horizontal-logo-light.webp" alt="Kenweave" class="logo-img logo-light" width="640" height="226" loading="lazy">
+            <img src="horizontal-logo-dark.webp" alt="Kenweave" class="logo-img logo-dark" width="640" height="226" loading="lazy">
+        </a>
         <div class="nav-links">
-            <a href="https://github.com/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="licensing.html">Open-Core</a>
-            <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle Dark Mode">
+            <button type="button" class="theme-toggle" aria-label="Toggle Dark Mode">
                 <!-- Sun Icon -->
                 <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="5"></circle>
@@ -66,6 +46,7 @@
             </button>
         </div>
     </header>
+    <!-- /partial:header -->
 
     <section class="hero" style="padding-top: 0;">
         <div class="badge">Executive Summary</div>
@@ -160,17 +141,22 @@
         </tbody>
     </table>
 
+    <!-- partial:footer -->
     <footer class="site-footer">
         <div class="footer-left">
-            <a href="index.html" class="logo"><img src="stacked-logo.png" alt="Kenweave" class="footer-logo"></a>
+            <a href="index.html" class="logo">
+                <img src="stacked-logo-light.webp" alt="Kenweave" class="footer-logo logo-light" width="180" height="144" loading="lazy">
+                <img src="stacked-logo-dark.webp" alt="Kenweave" class="footer-logo logo-dark" width="180" height="144" loading="lazy">
+            </a>
             <span class="footer-copy">Open-core people graph MCP. &copy; 2026 Kenweave.</span>
         </div>
         <div class="footer-links">
             <a href="index.html">Overview</a>
             <a href="licensing.html">Open-Core &amp; Licensing</a>
-            <a href="https://github.com/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
         </div>
     </footer>
+    <!-- /partial:footer -->
 </div>
 
 </body>
