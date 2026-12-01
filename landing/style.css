@@ -275,6 +275,31 @@ p.lead { font-size: 1.25rem; color: var(--text-muted); max-width: 700px; margin-
 .card { padding: 2rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 12px; }
 .card h3 { margin-top: 0; font-size: 1.25rem; }
 
+/*
+ * Spacing helpers and page tweaks. They replace the old inline style
+ * attributes, so the site can use a Content-Security-Policy without
+ * 'unsafe-inline' for styles. They sit after the components they override
+ * (same specificity, so the later rule wins).
+ */
+.m-0 { margin: 0; }
+.mt-0 { margin-top: 0; }
+.mt-1-5 { margin-top: 1.5rem; }
+
+/* A card h3 sets margin-top to 0 with higher specificity than a class, so the h3 needs the element in the selector. */
+.card h3.mt-1-5 { margin-top: 1.5rem; }
+.mb-0 { margin-bottom: 0; }
+.mb-1 { margin-bottom: 1rem; }
+.mb-3 { margin-bottom: 3rem; }
+.mb-4 { margin-bottom: 4rem; }
+.hero.hero-flush-top { padding-top: 0; }
+
+/* The closing hero sits under the divider, so it drops its own border and spacing. */
+.hero.hero-closing { border: none; padding: 0 0 2rem; margin: 0; }
+
+/* More specific than the small-screen h1.hero-title rule, so it wins there too, as the inline style did. */
+h1.hero-title.hero-title-md { font-size: 2.5rem; }
+hr.divider { border: 0; border-top: 1px dashed var(--border-color); margin: 4rem 0; }
+
 /* Tables */
 table { width: 100%; border-collapse: collapse; margin-top: 1.5rem; margin-bottom: 3rem; text-align: left; }
 th, td { padding: 1rem; border: 1px solid var(--border-color); color: var(--text-muted); }
@@ -328,6 +353,34 @@ th { font-family: 'Space Grotesk', system-ui, sans-serif; color: var(--text-main
 .color-swatch { height: 80px; border-radius: 8px; border: 1px solid var(--border-color); margin-bottom: 0.5rem; }
 .color-label { font-size: 0.875rem; font-family: 'Space Grotesk', system-ui, sans-serif; font-weight: 700; color: var(--text-main); }
 .color-subtext { font-size: 0.75rem; color: var(--text-muted); }
+
+.hex-code {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 2px 6px;
+    background: var(--bg-body);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-family: 'Space Grotesk', monospace;
+    font-size: 0.75rem;
+    color: var(--text-main);
+    letter-spacing: 0.5px;
+}
+.swatch-primary { background-color: var(--primary); }
+.swatch-secondary { background-color: var(--secondary); }
+.swatch-info { background-color: var(--info); }
+.swatch-success { background-color: var(--success); }
+.swatch-warning { background-color: var(--warning); }
+.swatch-danger { background-color: var(--danger); }
+h1.styleguide-title { margin: 0; font-size: 2.5rem; letter-spacing: -1px; }
+.sample-h1 { font-size: 3.5rem; }
+.sample-h2 { font-size: 2.5rem; }
+.sample-h3 { font-size: 1.5rem; }
+p.sample-body { font-size: 1.125rem; color: var(--text-main); }
+.surface-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
+.btn-row { display: flex; gap: 1rem; margin-top: 1.5rem; }
+.card-danger { border-color: var(--danger); }
+.text-danger { color: var(--danger); }
 
 
 /* 

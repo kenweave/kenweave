@@ -48,7 +48,7 @@
     </header>
     <!-- /partial:header -->
 
-    <section class="hero" style="padding-top: 0;">
+    <section class="hero hero-flush-top">
         <div class="badge">Executive Summary</div>
         <h1 class="hero-title">The scoped people graph for AI agents.</h1>
         <p class="lead">Private by default, one fact once, different rights per bot.</p>
@@ -56,17 +56,17 @@
 
     <div class="grid-2">
         <div>
-            <h2 style="margin-top: 0;">The Problem</h2>
+            <h2 class="mt-0">The Problem</h2>
             <p>General agent memory systems treat people as generic text chunks, pulling loose observations from chats and scattering them across vector databases. This forces duplicate data, generates hallucinated relationships, and completely fails to model complex households. More importantly, incumbent systems link access to human users rather than individual bots. For privacy-conscious users and wealth managers, granting autonomous AI agents unfiltered access to highly sensitive, unstructured family data is a non-starter.</p>
         </div>
         <div>
-            <h2 style="margin-top: 0;">The Solution</h2>
+            <h2 class="mt-0">The Solution</h2>
             <p>Kenweave is an MCP-native, headless people store designed specifically as a secure routing layer for AI agents. It operates as a highly secure data vault that dynamically maps complex human ecosystems, tracking everything from derived kinship to time-bound household overlaps, without ever exposing the underlying data to unauthorized agents.</p>
         </div>
     </div>
 
     <h2>Core Differentiators</h2>
-    <div class="card" style="margin-bottom: 3rem;">
+    <div class="card mb-3">
         <ul>
             <li><strong>Strict Per-Agent Scopes:</strong> Permissions are mapped to the bot via API keys, not the human user, allowing a single unified graph to safely serve multiple agents (e.g., a travel bot and an estate-planning bot) with entirely different field-level read/write access.</li>
             <li><strong>The "Leak Rule":</strong> Derived answers, relationship paths, or contextual hints never expose a hidden person or entity to an unauthorized key, ensuring zero data bleed.</li>
@@ -79,23 +79,23 @@
     <h2>Business &amp; Go-To-Market</h2>
     <div class="grid-2">
         <div>
-            <h3 style="margin-top: 0;">Target Markets</h3>
+            <h3 class="mt-0">Target Markets</h3>
             <ul>
                 <li><strong>Bootstrapped Builders &amp; AI Operators:</strong> Targeted with the open-source, free self-hosted core. This demographic values buying back time, running local-first models, and avoiding the maintenance of custom people stores, serving as the community engine for adoption.</li>
                 <li><strong>Family Offices &amp; UHNWIs:</strong> Targeted for the Enterprise paid tier. This demographic requires complex legal entity modeling (trusts, trustees, operating entities), air-gapped deployment, strict per-agent data fencing, and immutable, long-retention audit logs showing exactly which agent read which field.</li>
             </ul>
         </div>
         <div>
-            <h3 style="margin-top: 0;">Business Model</h3>
+            <h3 class="mt-0">Business Model</h3>
             <p>Following an open-core model, the self-hosted engine remains complete and free for single households. Revenue is generated through hosted cloud tiers for convenience, and custom Enterprise licensing for single sign-on (SSO), advanced audit logs, shared cross-user households, and secure integrations with incumbent financial APIs like Wealthbox and Salesforce.</p>
         </div>
     </div>
 
-    <hr style="border: 0; border-top: 1px dashed var(--border-color); margin: 4rem 0;">
+    <hr class="divider">
 
-    <section class="hero" style="border: none; padding: 0 0 2rem 0; margin: 0;">
+    <section class="hero hero-closing">
         <div class="badge">Under the Hood</div>
-        <h1 class="hero-title" style="font-size: 2.5rem;">A headless data vault that speaks MCP.</h1>
+        <h1 class="hero-title hero-title-md">A headless data vault that speaks MCP.</h1>
         <p class="lead">Kenweave is a stateless, MCP-native people store. Run it self-hosted behind your own gateway, or point your cloud agents at it directly. Every read and write is scoped per bot, logged, and reversible.</p>
     </section>
 
