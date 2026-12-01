@@ -1,0 +1,5 @@
+# Development tools only. Not needed to run Kenweave.
+ruff==0.17.5
+# fonttools + brotli: subset the web fonts in landing/fonts/ (see landing/fonts/README.md).
+fonttools==4.68.0
+brotli==1.2.1
