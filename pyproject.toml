@@ -1,4 +1,41 @@
-# Tool configuration. The [project] table follows when the Python package lands.
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kenweave"
+version = "0.0.1"
+description = "The scoped people graph for AI agents, as an MCP server. Pre-alpha: in development."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+authors = [{ name = "Kenweave" }]
+keywords = ["mcp", "ai-agents", "people-graph", "privacy"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Database",
+]
+# No dependencies yet: 0.0.1 holds only the version. The code of the store comes in a
+# later release.
+dependencies = []
+
+[project.urls]
+Homepage = "https://kenweave.com"
+Source = "https://github.com/kenweave/kenweave"
+Issues = "https://github.com/kenweave/kenweave/issues"
+
+# The repo also holds the landing site and its lint tools. Only the package goes into the
+# distributions.
+[tool.hatch.build.targets.sdist]
+include = ["/src/kenweave", "/README.md", "/LICENSE", "/pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kenweave"]
 
 [tool.ruff]
 target-version = "py314"
