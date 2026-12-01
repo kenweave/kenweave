@@ -1,0 +1,207 @@
+/*
+ * Kenweave design system: components.
+ * Uses only the variables of tokens.css. Load tokens.css first.
+ */
+
+/* Logo */
+.logo { 
+    font-family: 'Space Grotesk', system-ui, sans-serif; 
+    font-size: 1.5rem; 
+    font-weight: 700; 
+    letter-spacing: -1px; 
+    display: flex; 
+    align-items: center; 
+    gap: 8px; 
+    color: var(--text-main);
+    text-decoration: none;
+}
+
+
+/* Each logo has a light and a dark variant (transparent background).
+ * Show the one for the active theme. Both <img> tags use loading="lazy",
+ * so the browser skips the hidden one and fetches only the visible one. */
+html:not([data-theme="dark"]) .logo-dark { display: none; }
+[data-theme="dark"] .logo-light { display: none; }
+
+/* Theme Toggle Button & SVG Logic */
+.theme-toggle { 
+    background: transparent; 
+    border: 1px solid var(--border-color); 
+    color: var(--text-main); 
+    padding: 0.5rem; 
+    border-radius: 6px; 
+    cursor: pointer; 
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s;
+}
+
+.theme-toggle:hover { background: var(--secondary); }
+
+/* Default to Light Mode: Show Moon, Hide Sun */
+.theme-toggle .sun-icon { display: none; }
+.theme-toggle .moon-icon { display: block; }
+
+/* Dark Mode: Show Sun, Hide Moon */
+[data-theme="dark"] .theme-toggle .sun-icon { display: block; }
+[data-theme="dark"] .theme-toggle .moon-icon { display: none; }
+
+/* Card */
+.card { padding: 2rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 12px; }
+.card h3 { margin-top: 0; font-size: 1.25rem; }
+
+.card-danger { border-color: var(--danger); }
+.text-danger { color: var(--danger); }
+
+/* Table */
+.table { width: 100%; border-collapse: collapse; text-align: left; }
+.table th, .table td { padding: 1rem; border: 1px solid var(--border-color); color: var(--text-muted); }
+.table th { font-family: 'Space Grotesk', system-ui, sans-serif; color: var(--text-main); background-color: var(--bg-surface); font-weight: 700; }
+
+/* Buttons */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: Inter, system-ui, sans-serif;
+    font-weight: 500;
+    padding: 0.625rem 1.25rem;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-size: 0.875rem;
+    text-decoration: none;
+}
+.btn-primary { background-color: var(--primary); color: var(--on-primary); }
+.btn-primary:hover, .btn-primary.active { background-color: var(--primary-active); }
+.btn-primary:disabled, .btn-primary.inactive { background-color: var(--primary-inactive); color: var(--on-primary-inactive, var(--on-primary)); cursor: not-allowed; opacity: 0.8; }
+.btn-secondary { background-color: var(--secondary); color: var(--on-secondary); border: 1px solid var(--border-color); }
+.btn-secondary:hover, .btn-secondary.active { background-color: var(--secondary-active); }
+.btn-secondary:disabled, .btn-secondary.inactive { background-color: var(--secondary-inactive); color: var(--on-secondary-inactive); cursor: not-allowed; }
+.btn-info { background-color: var(--info); color: var(--on-info); }
+.btn-info:hover, .btn-info.active { background-color: var(--info-active); }
+.btn-info:disabled, .btn-info.inactive { background-color: var(--info-inactive); cursor: not-allowed; }
+.btn-success { background-color: var(--success); color: var(--on-success); }
+.btn-success:hover, .btn-success.active { background-color: var(--success-active); }
+.btn-success:disabled, .btn-success.inactive { background-color: var(--success-inactive); cursor: not-allowed; }
+.btn-warning { background-color: var(--warning); color: var(--on-warning); }
+.btn-warning:hover, .btn-warning.active { background-color: var(--warning-active); }
+.btn-warning:disabled, .btn-warning.inactive { background-color: var(--warning-inactive); cursor: not-allowed; opacity: 0.8; }
+.btn-danger { background-color: var(--danger); color: var(--on-danger); }
+.btn-danger:hover, .btn-danger.active { background-color: var(--danger-active); }
+.btn-danger:disabled, .btn-danger.inactive { background-color: var(--danger-inactive); cursor: not-allowed; }
+
+
+/* Compact table: for dense lists in an admin tool. */
+.table-compact th, .table-compact td { padding: 0.5rem 0.75rem; font-size: 0.875rem; }
+
+/*
+ * Forms. A .field holds one label, one control and an optional .help text.
+ * Controls take their colours from the tokens, so they follow the theme.
+ */
+.field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1.25rem; }
+.field label, .label { font-size: 0.875rem; font-weight: 500; color: var(--text-main); }
+.help { font-size: 0.8125rem; color: var(--text-muted); margin: 0; }
+
+.input, .select, .textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    font-family: Inter, system-ui, sans-serif;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--text-main);
+    background-color: var(--bg-body);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+.textarea { min-height: 6rem; resize: vertical; }
+
+.input:focus-visible, .select:focus-visible, .textarea:focus-visible, .checkbox input:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+.input:disabled, .select:disabled, .textarea:disabled { color: var(--on-secondary-inactive); background-color: var(--secondary-inactive); cursor: not-allowed; }
+.input.invalid, .select.invalid, .textarea.invalid { border-color: var(--danger); }
+
+.checkbox { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-main); }
+.checkbox input { width: 1rem; height: 1rem; accent-color: var(--primary); }
+
+fieldset.fieldset { border: 1px solid var(--border-color); border-radius: 8px; padding: 1rem 1.25rem; margin: 0 0 1.25rem; }
+fieldset.fieldset > legend { padding: 0 0.5rem; font-family: 'Space Grotesk', system-ui, sans-serif; font-weight: 700; color: var(--text-main); }
+
+/*
+ * Alerts. The tint is a mix of the intent colour and the page colour, so the
+ * text stays readable in light and dark.
+ */
+.alert {
+    margin: 0 0 1.25rem;
+    padding: 0.75rem 1rem;
+    color: var(--text-main);
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-left-width: 4px;
+    border-radius: 8px;
+}
+.alert-success { border-color: var(--success); background-color: color-mix(in srgb, var(--success) 12%, var(--bg-body)); }
+.alert-error { border-color: var(--danger); background-color: color-mix(in srgb, var(--danger) 12%, var(--bg-body)); }
+.alert-warning { border-color: var(--warning); background-color: color-mix(in srgb, var(--warning) 14%, var(--bg-body)); }
+.alert-info { border-color: var(--info); background-color: color-mix(in srgb, var(--info) 12%, var(--bg-body)); }
+
+/* Pills: short labels, for example a kind or a label of a record. */
+.pill {
+    display: inline-block;
+    padding: 0.1rem 0.6rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--text-main);
+    background-color: var(--secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 9999px;
+}
+.pill-primary { color: var(--primary); background-color: color-mix(in srgb, var(--primary) 10%, var(--bg-body)); border-color: color-mix(in srgb, var(--primary) 35%, var(--bg-body)); }
+.pill-success { border-color: var(--success); background-color: color-mix(in srgb, var(--success) 12%, var(--bg-body)); }
+.pill-warning { border-color: var(--warning); background-color: color-mix(in srgb, var(--warning) 14%, var(--bg-body)); }
+.pill-danger { border-color: var(--danger); background-color: color-mix(in srgb, var(--danger) 12%, var(--bg-body)); }
+
+/*
+ * Nav bar: a brand (logo), links with a marker for the current page
+ * (aria-current="page"), and a part at the right end for a name and the
+ * theme toggle. It wraps on a small screen.
+ */
+.navbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    padding: 0.75rem 1.25rem;
+    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-color);
+}
+.navbar-brand { display: flex; align-items: center; text-decoration: none; }
+.navbar-brand img { height: 32px; width: auto; display: block; }
+.navbar-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; }
+
+.navbar-links a {
+    padding: 0.25rem 0;
+    color: var(--text-muted);
+    font-weight: 500;
+    text-decoration: none;
+    border-bottom: 2px solid transparent;
+}
+.navbar-links a:hover { color: var(--text-main); }
+.navbar-links a[aria-current="page"] { color: var(--text-main); border-bottom-color: var(--primary); }
+.navbar-end { display: flex; align-items: center; gap: 0.75rem; margin-inline-start: auto; font-size: 0.875rem; color: var(--text-muted); }
+
+/* Definition list: the fields of one record, a term and its value per row. */
+.dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1.5rem; margin: 0 0 1.25rem; }
+.dl dt { font-weight: 600; color: var(--text-main); }
+.dl dd { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+
+@media (width <= 700px) {
+    .dl { grid-template-columns: 1fr; gap: 0.1rem; }
+    .dl dd { margin-bottom: 0.5rem; }
+}
