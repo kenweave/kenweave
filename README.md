@@ -16,29 +16,17 @@ General agent memory systems treat people as generic text chunks, forcing duplic
 
 ## 🏗️ Architecture & Tech Stack
 
-Kenweave is built for maximum reliability and agent compatibility, avoiding heavy abstractions that confuse AI coding assistants.
+* **Server:** Python, with the official MCP SDK. The web app runs on Starlette.
+* **Database:** PostgreSQL, with recursive CTEs for the relationship paths. Raw SQL with psycopg, no ORM.
+* **Admin interface:** a local operator web app, rendered on the server with Jinja templates.
+* **Integration:** Model Context Protocol (MCP) native.
 
-* **API & Backend:** Python / Flask
-* **Database:** PostgreSQL (with robust recursive CTEs for relationship mapping)
-* **Data Validation:** Pydantic & Raw SQL (No heavy ORMs)
-* **Admin Interface:** Server-side rendered HTML tailored with Tailwind CSS
-* **Integration:** Model Context Protocol (MCP) native
+## 🚧 Status
 
-## 🚀 Getting Started
+Kenweave is in development and is not ready to use yet. The package on PyPI holds only the version. It registers the name. The first usable release will have the install steps.
 
-*(Placeholder for installation instructions once the scaffolding is complete)*
+Follow the project on [kenweave.com](https://kenweave.com) and on [GitHub](https://github.com/kenweave/kenweave).
 
-```bash
-# Clone the repository
-git clone [https://github.com/kenweave/kenweave.git](https://github.com/kenweave/kenweave.git)
-cd kenweave
+## License
 
-# Setup the virtual environment
-python -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Start the MCP server and Flask admin panel
-python app.py
+Apache-2.0. See [LICENSE](https://github.com/kenweave/kenweave/blob/main/LICENSE).
