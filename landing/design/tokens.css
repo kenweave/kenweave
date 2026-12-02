@@ -80,6 +80,11 @@
     --primary-inactive: #fdba74;
     --on-primary: #fff;
 
+    /* Link: copper text on the page. The dark mode uses a lighter copper, because
+       the primary copper has too little contrast for small text on a dark page. */
+    --link: #b45309;
+    --link-hover: #92400e;
+
     /* Secondary (Neutral/Gray) */
     --secondary: #f4f4f5;
     --secondary-active: #e4e4e7;
@@ -131,6 +136,10 @@
     --primary-inactive: #78350f;
     --on-primary: #fff;
     --on-primary-inactive: #a1a1aa;
+
+    /* Link: #d97706 has a contrast of 6.2:1 on --bg-body. The primary copper has 4.0:1. */
+    --link: #d97706;
+    --link-hover: #f59e0b;
 
     /* Secondary (Neutral/Gray) */
     --secondary: #27272a;
