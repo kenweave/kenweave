@@ -19,10 +19,10 @@ The result is 77 KB for Inter, 30 KB for Space Grotesk and 11 KB for Noto Sans H
 
 ## Rebuild the files
 
-Do these steps if you need more characters or weights. The tools are in `requirements-dev.txt`.
+Do these steps if you need more characters or weights. The tools are in `landing/requirements.txt`.
 
 1. Download and unzip the release zips from the table above.
-2. In the repo root, activate the venv: `source .venv/bin/activate`.
+2. In the repo root, activate the venv: `source .venv/bin/activate`. Install the tools: `pip install -r landing/requirements.txt`.
 3. Set the character ranges:
 
    ```bash

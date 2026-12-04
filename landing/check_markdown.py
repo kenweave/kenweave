@@ -93,9 +93,7 @@ def check_planned_marks(files: dict[str, str], errors: list[str]) -> None:
     # cover another unit of the same file that names the feature without the
     # mark (the page would claim the feature in one place and mark it planned
     # in another).
-    checks: list[tuple[str, Callable[[str], list[str]]]] = [
-        (rel, html_units) for rel in PAGE_FILES
-    ]
+    checks: list[tuple[str, Callable[[str], list[str]]]] = [(rel, html_units) for rel in PAGE_FILES]
     checks += [(rel, md_units) for rel in TWIN_FILES]
     for rel, units_fn in checks:
         for term in KNOWN_PLANNED:

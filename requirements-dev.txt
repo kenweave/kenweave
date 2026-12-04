@@ -1,5 +1,4 @@
 # Development tools only. Not needed to run Kenweave.
+# The export of each release replaces this file with the dev tools of the store.
+# The check python of .github/workflows/check.yml takes its ruff pin from this file.
 ruff==0.17.5
-# fonttools + brotli: subset the web fonts in landing/fonts/ (see landing/fonts/README.md).
-fonttools==4.68.0
-brotli==1.2.1
