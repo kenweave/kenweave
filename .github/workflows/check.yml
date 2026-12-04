@@ -1,0 +1,44 @@
+name: check
+
+# Run the checks on every PR and on every push to main. The repo rule (the
+# open-source release plan, part 7): a PR merges only when the checks are green.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - name: Install the lint tools
+        run: npm ci
+      - name: stylelint and html-validate
+        run: npm run lint
+
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: ruff
+        run: |
+          python -m pip install ruff==0.17.5
+          ruff check .
+      - name: The partials are in sync
+        run: python3 landing/build_partials.py --check
+      - name: The Markdown twins hold the same key facts
+        run: python3 landing/check_markdown.py

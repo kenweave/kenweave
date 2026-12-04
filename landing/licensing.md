@@ -1,0 +1,33 @@
+# Kenweave licensing
+
+Kenweave uses an open-core model. The free core is under the Apache-2.0 license. The paid version sits in the folder ee/ under a commercial license.
+
+## The free core
+
+The free core runs on your own server. It holds:
+
+- The full graph and the MCP tools.
+- The scopes: the labels, the field groups, the note audiences and the leak rule.
+- Static API keys. The client sends the key in the header X-Kenweave-Key. The store does not read the Authorization header.
+- The GDPR steps: forget a person and the export for an access request.
+- The vCard export and the vCard import.
+- A log of every write.
+
+Planned in the free core: the OAuth 2.1 server with the passkey login, the read log for 90 days and the full JSON export.
+
+## The limit of the free core
+
+The free core holds up to 5 active agent keys. A person key and a disabled key do not count. A license key sets its own number of agent keys.
+
+## The paid version
+
+The paid version sits in the folder ee/. It needs a license key. The license key is a signed token. It holds the number of agent keys and the end date. The check needs no network.
+
+The audit summary is in the code today. It sits in the paid code and needs a license key.
+
+Planned in the paid version, with no dates: more users and shared spaces, the admin portals and the managed cloud.
+Also planned: the long-retention audit log, external SSO and per-space client encryption.
+
+## Data ownership
+
+Your graph belongs to you. The vCard export is in the free core. The plan holds the full JSON export as planned. When you run the store on your own server, your data stays on your server. You are the data controller of your store.
