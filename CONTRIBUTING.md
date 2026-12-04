@@ -26,7 +26,7 @@ Sign off each commit with `git commit -s`. Git adds a line at the end of the com
 Signed-off-by: Your Name <you@example.com>
 ```
 
-Use your real name and an e-mail address that you can read. We merge only commits with a sign-off. If you forgot the sign-off, run `git rebase --signoff main` and push again.
+Use your real name and the e-mail address of the commit author. The check `dco` fails when a commit has no sign-off with that address. If you forgot the sign-off, run `git rebase --signoff main` and push again.
 
 ## The license of a change
 

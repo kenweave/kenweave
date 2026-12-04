@@ -1,0 +1,27 @@
+name: dco
+
+# The DCO check (CONTRIBUTING.md, "The sign-off"): each commit of a pull request holds
+# a Signed-off-by line with the e-mail address of its author. It runs on the
+# GitHub-hosted runners with read access only. It uses pull_request, not
+# pull_request_target, so the code of a fork never runs with a token of this repo.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-off:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The check needs the commits of the branch and the base.
+          fetch-depth: 0
+      - name: Check the sign-off of each commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/check-dco.sh "$BASE_SHA" "$HEAD_SHA"
