@@ -35,6 +35,8 @@ The install guide and the tool list live in the files `docs/install.md` and `doc
 * [Kenweave](https://kenweave.com) — the site.
 * [Licensing](https://kenweave.com/licensing.html) — the free core and the paid version.
 * [Roadmap](ROADMAP.md) — the planned features.
+* [Contributing](CONTRIBUTING.md) — how to send a change, with the DCO sign-off.
+* [Security](SECURITY.md) — how to report a problem, and what must stay on the server.
 
 ## License
 

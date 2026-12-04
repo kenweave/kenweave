@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/kenweave/kenweave/security/advisories/new
+    about: Use the private report form. Do not open a public issue.
