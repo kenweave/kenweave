@@ -1,0 +1,4 @@
+# The tools of the landing site only. Not needed to run Kenweave.
+# fonttools + brotli: subset the web fonts in landing/design/fonts/ (see its README.md).
+fonttools==4.68.0
+brotli==1.2.1
