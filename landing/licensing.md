@@ -1,6 +1,6 @@
 # Kenweave licensing
 
-Kenweave uses an open-core model. The free core is under the Apache-2.0 license. The paid version sits in the folder ee/ under a commercial license.
+Kenweave uses an open-core model. The free core is under the Apache-2.0 license. The paid version goes to the folder ee/, under the commercial license that comes with it.
 
 ## The free core
 
