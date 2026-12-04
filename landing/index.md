@@ -15,7 +15,7 @@ Each agent works with its own API key. The key carries the rights of the agent. 
 - MCP tools for the search, the reads and the writes. The server runs over HTTP or stdio.
 - An API key per agent. The client sends the key in the header X-Kenweave-Key. The store does not read the Authorization header.
 - Field-level scopes, labels, note audiences and the leak rule.
-- A vCard export of one person or one label, and a vCard import in the web app.
+- A vCard import in the web app, with a preview before the store writes.
 - An export of one person, as JSON, for an access request.
 - A web app for the operator of the store.
 - The GDPR steps: forget a person, the notice, the review due list and the erasure request.
@@ -28,7 +28,8 @@ The free core holds up to 5 active agent keys. A person key and a disabled key d
 
 ## Planned features
 
-The plan has no dates. Planned in the free core: the OAuth 2.1 server with the passkey login, the read log for 90 days and the full JSON export.
+The plan has no dates. Planned in the free core: the OAuth 2.1 server with the passkey login, the read log for 90 days and the vCard export.
+The plan also holds the full JSON export as planned in the free core.
 The plan marks more users and the hosted service as planned in the paid version. See the licensing page.
 
 ## Links

@@ -48,6 +48,7 @@ TWIN_FILES = ["landing/index.md", "landing/licensing.md"]
 KNOWN_PLANNED = [
     "oauth 2.1",
     "read log",
+    "vcard export",
     "full json export",
     "shared spaces",
     "sso",
@@ -88,8 +89,10 @@ def check_limit_and_header(files: dict[str, str], errors: list[str]) -> None:
 
 
 def check_planned_marks(files: dict[str, str], errors: list[str]) -> None:
-    # Each file is checked on its own units: a mark in one file does not
-    # cover the same feature in another file.
+    # Each file is checked on its own units: a mark in one unit does not
+    # cover another unit of the same file that names the feature without the
+    # mark (the page would claim the feature in one place and mark it planned
+    # in another).
     checks: list[tuple[str, Callable[[str], list[str]]]] = [
         (rel, html_units) for rel in PAGE_FILES
     ]
@@ -97,8 +100,11 @@ def check_planned_marks(files: dict[str, str], errors: list[str]) -> None:
     for rel, units_fn in checks:
         for term in KNOWN_PLANNED:
             mentioned = [unit for unit in units_fn(files.get(rel, "")) if term in unit]
-            if mentioned and not any("planned" in unit for unit in mentioned):
-                errors.append(f"{rel}: feature {term!r}: named without the mark 'planned'")
+            if mentioned and not all("planned" in unit for unit in mentioned):
+                errors.append(
+                    f"{rel}: feature {term!r}: named in {len(mentioned)} unit(s) "
+                    "without the mark 'planned'"
+                )
 
     # Each planned feature is documented in at least one format.
     all_units: list[str] = []
