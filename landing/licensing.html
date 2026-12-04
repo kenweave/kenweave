@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="design/tokens.css">
     <link rel="stylesheet" href="design/components.css">
     <link rel="stylesheet" href="style.css">
+    <link rel="alternate" type="text/markdown" href="licensing.md">
     <link rel="preload" href="design/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="design/fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -76,24 +77,25 @@
             <h2 class="mt-0">Free Self-Hosted Core</h2>
             <p>Everything required to run a private, local-first people graph for your personal or household agents—with no feature crippling on the core engine.</p>
             <ul class="mb-0">
-                <li><strong>Full Graph &amp; MCP Tools:</strong> Deduplicated records, reverse pairs, temporal overlaps, and recursive derived kinship.</li>
+                <li><strong>Full Graph &amp; MCP Tools:</strong> Deduplicated records, reverse pairs, temporal overlaps, and derived kinship.</li>
                 <li><strong>Complete Scope Enforcement:</strong> Per-key labels, field-level visibility groups, note audiences, and the Leak Rule.</li>
-                <li><strong>Flexible Auth:</strong> Static API keys (<code>X-People-Key</code> / Bearer) and a built-in OAuth 2.1 server with passkey login.</li>
-                <li><strong>Privacy &amp; Audit:</strong> Bot read logs, GDPR forget/redaction actions, and a local operator web app.</li>
-                <li><strong>Single-Operator Allocation:</strong> Built for 1 user and up to 5 distinct agent API keys.</li>
+                <li><strong>Flexible Auth:</strong> Static API keys in the header <code>X-Kenweave-Key</code>. The store ignores the <code>Authorization</code> header. The built-in OAuth 2.1 server with the passkey login is planned.</li>
+                <li><strong>Privacy &amp; Audit:</strong> The write audit log, the GDPR forget/redaction actions, a local operator web app, and the bot read log (planned).</li>
+                <li><strong>Agent Key Limit:</strong> The free core holds up to 5 active agent keys. A person key and a disabled key do not count.</li>
             </ul>
         </div>
 
         <div class="card">
             <div class="badge mb-1">Commercial License (ee/)</div>
             <h2 class="mt-0">Enterprise &amp; Managed Cloud</h2>
-            <p>Maintained in a separate commercial directory (<code>ee/</code>) and available via managed cloud hosting for multi-user households, teams, and wealth managers.</p>
+            <p>The paid code goes to a separate commercial directory (<code>ee/</code>) with its own license text. It will be available via the hosted cloud service for multi-user households, teams, and wealth managers.</p>
             <ul class="mb-0">
-                <li><strong>Multi-User Shared Spaces:</strong> Granular member roles, explicit share proposals, and per-user value provenance.</li>
-                <li><strong>Unlimited Scale:</strong> Unlimited users, shared spaces, and agent API keys.</li>
-                <li><strong>Dedicated Admin Portals:</strong> Authenticated Family Admin and System Admin web apps, plus a self-serve user invite page.</li>
-                <li><strong>Enterprise Governance:</strong> Rule-based audit summaries, long-retention audit logs, external SSO, and per-space client encryption.</li>
-                <li><strong>Managed Operations:</strong> Hosted cloud plans, automated backups, point-in-time recovery, and SLA support contracts.</li>
+                <li><strong>Audit Summary:</strong> It goes to the paid folder <code>ee/</code> and needs a license key.</li>
+                <li><strong>Multi-User Shared Spaces (planned):</strong> Granular member roles, explicit share proposals, and per-user value provenance.</li>
+                <li><strong>Unlimited Scale (planned):</strong> A license key sets its own number of agent keys. More users and shared spaces come with the license.</li>
+                <li><strong>Dedicated Admin Portals (planned):</strong> Authenticated Family Admin and System Admin web apps, plus a self-serve user invite page.</li>
+                <li><strong>Enterprise Governance (planned):</strong> The long-retention audit log, external SSO, and per-space client encryption.</li>
+                <li><strong>Managed Operations (planned):</strong> Hosted cloud plans, automated backups, point-in-time recovery, and SLA support contracts.</li>
             </ul>
         </div>
     </div>
@@ -119,39 +121,54 @@
                 <td>Included</td>
             </tr>
             <tr>
-                <td><strong>MCP Server &amp; Built-In OAuth 2.1</strong></td>
+                <td><strong>MCP Server</strong></td>
                 <td>Included</td>
                 <td>Included</td>
             </tr>
             <tr>
-                <td><strong>Full JSON &amp; vCard Import / Export</strong></td>
+                <td><strong>OAuth 2.1 with the Passkey Login</strong></td>
+                <td>Planned</td>
+                <td>Planned</td>
+            </tr>
+            <tr>
+                <td><strong>vCard Import</strong></td>
                 <td>Included</td>
                 <td>Included</td>
             </tr>
             <tr>
-                <td><strong>Users &amp; Agent Keys</strong></td>
-                <td>1 user, up to 5 keys</td>
-                <td>Unlimited users &amp; keys</td>
+                <td><strong>vCard Export</strong></td>
+                <td>Planned</td>
+                <td>Planned</td>
+            </tr>
+            <tr>
+                <td><strong>Full JSON Export</strong></td>
+                <td>Planned</td>
+                <td>Planned</td>
+            </tr>
+            <tr>
+                <td><strong>Agent Key Limit</strong></td>
+                <td>The free core holds up to 5 active agent keys. A person key and a disabled key do not count.</td>
+                <td>A license key sets its own number of agent keys. More users: planned.</td>
             </tr>
             <tr>
                 <td><strong>Multi-User Spaces &amp; Share Proposals</strong></td>
-                <td>Single-user spaces</td>
-                <td>Shared spaces with provenance</td>
+                <td>Single-user</td>
+                <td>Shared spaces with provenance (planned)</td>
             </tr>
             <tr>
                 <td><strong>Web Interfaces</strong></td>
                 <td>Local operator web app</td>
-                <td>Family &amp; System Admin apps + Invite portal</td>
+                <td>Family &amp; System Admin apps + Invite portal (planned)</td>
             </tr>
             <tr>
                 <td><strong>Audit &amp; Compliance</strong></td>
-                <td>90-day read log &amp; GDPR forget</td>
-                <td>Audit summaries, long retention &amp; external SSO</td>
+                <td>Write audit log &amp; GDPR forget. The read log is planned.</td>
+                <td>Audit summary (in the code, needs a license key). Long retention and external SSO (planned)</td>
             </tr>
             <tr>
                 <td><strong>Hosting &amp; Support</strong></td>
                 <td>Self-hosted (Docker Compose)</td>
-                <td>Managed cloud, PITR backups &amp; SLA</td>
+                <td>Managed cloud, PITR backups &amp; SLA (planned)</td>
             </tr>
         </tbody>
     </table>
@@ -159,7 +176,7 @@
     <h2>Data Ownership &amp; Self-Hosting</h2>
     <div class="card">
         <h3 class="mt-0">Zero Lock-In Guarantee</h3>
-        <p>Your relationship graph belongs to you. Complete JSON and vCard export tools are built directly into the free core so you can migrate, back up, or inspect your entire dataset at any time without proprietary barriers.</p>
+        <p>Your relationship graph belongs to you. The plan holds the vCard export and the full JSON export as planned, so you can migrate, back up or inspect your data without proprietary barriers.</p>
         <h3 class="mt-1-5">Self-Hosted Responsibility</h3>
         <p class="mb-0">When running the self-hosted core on your own infrastructure, your data never leaves your server. As the operator of your instance, you act as the sole data controller and remain responsible for configuring access controls and complying with local data protection regulations (such as GDPR) for the contacts stored in your database.</p>
     </div>

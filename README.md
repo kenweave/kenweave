@@ -2,31 +2,40 @@
 
 **The scoped people graph for AI agents. Private by default, one fact once, different rights per bot.**
 
-Kenweave is a headless, highly secure relationship graph and data vault designed specifically for AI agents. By communicating over the Model Context Protocol (MCP), Kenweave provides your agents with a unified, deduplicated memory of people, places, and households—all strictly fenced by per-agent API scopes.
+Kenweave is a people store for AI agents. It holds the people, the places, the projects, the events and the notes of a household as one graph. It serves the graph to the agents over the Model Context Protocol (MCP). Each agent works with its own API key and its own scope. The agent sees only what the scope allows, and no answer exposes a person or an entity that the key cannot see.
 
-General agent memory systems treat people as generic text chunks, forcing duplicate data and hallucinated relationships. Kenweave solves this by dynamically calculating derived kinship and time-bound overlaps, ensuring your bots only know exactly what they are authorized to know.
+## What the code has
 
-## 🛡️ Core Capabilities
+* **Scoped agents.** The permissions map to the bot through its API key, not to a human user. Keys hold labels, field groups and note audiences. One graph serves a family bot, a work bot and a travel bot with different rights.
+* **One fact once.** The store holds one record per person. It keeps the reverse of each relation. If A is the parent of B, B is a child of A. It derives the family ties, for example the grandparents of a person.
+* **MCP tools.** A tool for each operation: the search, the reads, the writes, the notes and the merge. The server runs over HTTP or stdio.
+* **The key and the header.** The client sends the key in the header `X-Kenweave-Key`. The store reads only that header. It does not read the `Authorization` header.
+* **The limit of the free core.** The free core holds up to 5 active agent keys. A person key and a disabled key do not count. A license key sets its own number of agent keys.
+* **The vCard import.** The web app imports a `.vcf` file, with a preview before the store writes.
+* **The export for an access request.** The command `kenweave people export` gives the file of one person, as JSON, for a request under the data protection law. The file holds only what the key can see.
+* **The web app.** A local operator app on Starlette and Jinja. It holds the records, the keys, the labels, the vCard import, the merge decisions and the GDPR steps.
+* **The GDPR steps.** Forget a person (a placeholder keeps the shape of the graph), the notice, the review due list and the erasure request.
+* **The audit log.** The store logs every write: the tool, the key of the bot and the old and new values.
+* **The install.** The command `kenweave` starts the server and holds the admin commands: `kenweave --transport http`, `kenweave init`, `kenweave keys`. Docker Compose starts the store and PostgreSQL with one file, and `install.sh` does the first install.
 
-* **Strict Per-Agent Scopes:** Permissions are mapped to the bot via API keys, not the human user. Safely run a travel bot, a family bot, and a work bot from the exact same database, each with entirely different field-level read/write access.
-* **The "Leak Rule":** Absolute privacy by default. Derived relationship paths, contextual hints, or database queries will never expose a hidden person or entity to an unauthorized bot key.
-* **One Fact Once:** Data is never duplicated. The graph inherently understands reverse relationships (if A is a parent to B, B is a child to A) and calculates derived family ties recursively to maintain absolute truth across all connected agents.
-* **Audiences for Items:** Specific notes or access codes can be tagged with targeted audiences (e.g., `pickup`), ensuring only authorized agents at the exact right time can retrieve them.
-* **Local-First Architecture:** Operates completely stateless over MCP, capable of running air-gapped on private servers with zero cloud dependency.
+## Planned features
 
-## 🏗️ Architecture & Tech Stack
+The code does not have these yet. The [roadmap](ROADMAP.md) lists them in two groups, the free core and the paid version, with no dates:
 
-* **Server:** Python, with the official MCP SDK. The web app runs on Starlette.
-* **Database:** PostgreSQL, with recursive CTEs for the relationship paths. Raw SQL with psycopg, no ORM.
-* **Admin interface:** a local operator web app, rendered on the server with Jinja templates.
-* **Integration:** Model Context Protocol (MCP) native.
+* The OAuth 2.1 server with the passkey login.
+* The read log of the agents, for 90 days.
+* The vCard export of one person or of a label.
+* The full JSON export of the store.
+* The users, the shared spaces and the hosted service.
 
-## 🚧 Status
+The install guide and the tool list live in the files `docs/install.md` and `docs/mcp-tools.md`. They come to this repo with the first export.
 
-Kenweave is in development and is not ready to use yet. The package on PyPI holds only the version. It registers the name. The first usable release will have the install steps.
+## Links
 
-Follow the project on [kenweave.com](https://kenweave.com) and on [GitHub](https://github.com/kenweave/kenweave).
+* [Kenweave](https://kenweave.com) — the site.
+* [Licensing](https://kenweave.com/licensing.html) — the free core and the paid version.
+* [Roadmap](ROADMAP.md) — the planned features.
 
 ## License
 
-Apache-2.0. See [LICENSE](https://github.com/kenweave/kenweave/blob/main/LICENSE).
+Apache-2.0. See [LICENSE](LICENSE).

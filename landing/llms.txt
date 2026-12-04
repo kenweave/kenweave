@@ -1,0 +1,6 @@
+# Kenweave
+
+The scoped people graph for AI agents. Private by default, one fact once, different rights per bot.
+
+- [Overview](https://kenweave.com/index.md): what Kenweave is, how the keys work and what the code has.
+- [Licensing](https://kenweave.com/licensing.md): the free core under Apache-2.0 and the paid version.
