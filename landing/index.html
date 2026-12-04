@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="design/tokens.css">
     <link rel="stylesheet" href="design/components.css">
     <link rel="stylesheet" href="style.css">
+    <link rel="alternate" type="text/markdown" href="index.md">
     <link rel="preload" href="design/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="design/fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -86,7 +87,7 @@
         <ul>
             <li><strong>Strict Per-Agent Scopes:</strong> Permissions are mapped to the bot via API keys, not the human user, allowing a single unified graph to safely serve multiple agents (e.g., a travel bot and an estate-planning bot) with entirely different field-level read/write access.</li>
             <li><strong>The "Leak Rule":</strong> Derived answers, relationship paths, or contextual hints never expose a hidden person or entity to an unauthorized key, ensuring zero data bleed.</li>
-            <li><strong>One Fact Once:</strong> Data is never duplicated. The graph inherently understands reverse relationships (if A is a parent to B, B is a child to A) and calculates derived kinship recursively, maintaining absolute truth across all connected agents.</li>
+            <li><strong>One Fact Once:</strong> Data is never duplicated. The graph inherently understands reverse relationships (if A is a parent to B, B is a child to A) and calculates derived kinship, maintaining absolute truth across all connected agents.</li>
             <li><strong>Audiences for Items:</strong> Specific notes or access codes can be tagged with targeted audiences (e.g., pickup), ensuring only authorized agents at the exact right time can retrieve them.</li>
             <li><strong>Local-First Architecture:</strong> Operates completely stateless over the Model Context Protocol (MCP), capable of running air-gapped on private servers with zero cloud dependency.</li>
         </ul>
@@ -98,12 +99,12 @@
             <h3 class="mt-0">Target Markets</h3>
             <ul>
                 <li><strong>Bootstrapped Builders &amp; AI Operators:</strong> Targeted with the open-source, free self-hosted core. This demographic values buying back time, running local-first models, and avoiding the maintenance of custom people stores, serving as the community engine for adoption.</li>
-                <li><strong>Family Offices &amp; UHNWIs:</strong> Targeted for the Enterprise paid tier. This demographic requires complex legal entity modeling (trusts, trustees, operating entities), air-gapped deployment, strict per-agent data fencing, and immutable, long-retention audit logs showing exactly which agent read which field.</li>
+                <li><strong>Family Offices &amp; UHNWIs:</strong> Targeted for the Enterprise paid tier. This demographic requires complex legal entity modeling (trusts, trustees, operating entities), air-gapped deployment, strict per-agent data fencing, and long-retention audit logs showing exactly which agent read which field (planned).</li>
             </ul>
         </div>
         <div>
             <h3 class="mt-0">Business Model</h3>
-            <p>Following an open-core model, the self-hosted engine remains complete and free for single households. Revenue is generated through hosted cloud tiers for convenience, and custom Enterprise licensing for single sign-on (SSO), advanced audit logs, shared cross-user households, and secure integrations with incumbent financial APIs like Wealthbox and Salesforce.</p>
+            <p>Following an open-core model, the self-hosted engine remains complete and free for single households. Revenue is generated through hosted cloud tiers (planned) for convenience, and custom Enterprise licensing for single sign-on, advanced audit logs, shared cross-user households, and secure integrations with incumbent financial APIs like Wealthbox and Salesforce (planned).</p>
         </div>
     </div>
 
@@ -112,50 +113,21 @@
     <section class="hero hero-closing">
         <div class="badge">Under the Hood</div>
         <h1 class="hero-title hero-title-md">A headless data vault that speaks MCP.</h1>
-        <p class="lead">Kenweave is a stateless, MCP-native people store. Run it self-hosted behind your own gateway, or point your cloud agents at it directly. Every read and write is scoped per bot, logged, and reversible.</p>
+        <p class="lead">Kenweave is a stateless, MCP-native people store. Run it self-hosted behind your own gateway, or point your cloud agents at it directly. Every read and write is scoped per bot. The store logs every write.</p>
     </section>
 
     <h2>Architecture &amp; Capabilities</h2>
     <ul>
-        <li><strong>Spaces &amp; Members:</strong> Users operate in private spaces or securely shared household spaces without relying on global, universally visible "family" labels.</li>
-        <li><strong>Stateless MCP Integration:</strong> Connects seamlessly behind LiteLLM gateways or directly via cloud bots using standard OAuth 2.1 or static Bearer tokens.</li>
+        <li><strong>Spaces &amp; Members (planned):</strong> Users operate in private spaces or securely shared household spaces without relying on global, universally visible "family" labels. The code works with agent keys today; the users come with the multi-user design.</li>
+        <li><strong>Stateless MCP Integration:</strong> Connects seamlessly behind a LiteLLM gateway or directly to a cloud bot with a static API key in the header <code>X-Kenweave-Key</code>. The store ignores the <code>Authorization</code> header. The built-in OAuth 2.1 server is planned.</li>
         <li><strong>Time-Bound Accuracy:</strong> Understands temporal relationships, automatically resolving "who was the teacher of the child in 2024" without forcing the LLM to compare dates.</li>
-        <li><strong>Granular Audit &amp; Provenance:</strong> Every read and write is logged. Write actions track exactly which bot and which user entered the value, supporting pending proposals for cross-user changes.</li>
+        <li><strong>Write Audit &amp; Provenance:</strong> Every write is logged. The log tracks exactly which bot entered the value, with the old and the new values. Proposals hold a decision open when two records of one person disagree on a value.</li>
         <li><strong>GDPR &amp; Privacy Features:</strong> Native support for "forget a person" redactions, replacing personal data with structural placeholders to maintain graph integrity without violating privacy rights.</li>
+        <li><strong>Agent Key Limit:</strong> The free core holds up to 5 active agent keys. A person key and a disabled key do not count. A license key sets its own number of agent keys.</li>
     </ul>
 
     <h2>Project Roadmap</h2>
-    <table class="table">
-        <thead>
-            <tr>
-                <th>Phase</th>
-                <th>Focus</th>
-                <th>Key Deliverables</th>
-            </tr>
-        </thead>
-        <tbody>
-            <tr>
-                <td><strong>0. Foundations</strong></td>
-                <td>Data Model &amp; Rules</td>
-                <td>Postgres schema, reverse/derived relation tests, leak rule enforcement, and core MCP tools (find_person, get_person, related).</td>
-            </tr>
-            <tr>
-                <td><strong>1. First User</strong></td>
-                <td>Architecture &amp; Scopes</td>
-                <td>Full-text search, miss logs, field-level visibility scopes, pending proposals, vocabulary schemes, and read logs.</td>
-            </tr>
-            <tr>
-                <td><strong>2. Open-Source Release</strong></td>
-                <td>Community Launch</td>
-                <td>Apache-2.0 release, removal of hardcoded configs, install guides, Docker Compose, and example MCP client configurations.</td>
-            </tr>
-            <tr>
-                <td><strong>3. Hosted Service</strong></td>
-                <td>Commercialization</td>
-                <td>Multi-tenant cloud hosting, SSO/identity provider integration, encrypted spaces, usage metering, and billing.</td>
-            </tr>
-        </tbody>
-    </table>
+    <p>The planned features live in <a href="https://github.com/kenweave/kenweave/blob/main/ROADMAP.md">the roadmap in the repository</a>: two groups, the free core and the paid version, with no dates.</p>
 
     <!-- partial:footer -->
     <footer class="site-footer">
