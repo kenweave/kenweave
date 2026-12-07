@@ -46,3 +46,11 @@ jobs:
         run: python3 landing/build_partials.py --check
       - name: The Markdown twins hold the same key facts
         run: python3 landing/check_markdown.py
+      # The same build as the workflow publish: the sdist first, then the wheel from
+      # the sdist. A file that the sdist leaves out breaks the wheel only here, so a
+      # release tag would fail late. The wheel must hold the first migration.
+      - name: The package builds as the publish workflow builds it
+        run: |
+          python -m pip install build==1.6.1
+          python -m build
+          python -m zipfile -l dist/*.whl | grep -q 'kenweave/migrations/0001_schema.sql'
