@@ -1,0 +1,103 @@
+# The install Compose file of a new store (the open-source release plan, part 2).
+# install.sh copies this file into the install folder, and the .env.secrets next to
+# it holds the secrets: the database password and the key of the web app. `kenweave
+# init` makes the file in phase 1 (the mode 600), and the .env next to it holds the
+# settings that are not secret.
+#
+# The secrets reach the containers with env_file, so no secret value is interpolated
+# into this file, and the user runs docker compose with no extra flag.
+#
+# The image of the store comes from the setting KENWEAVE_IMAGE. The install can set a
+# local image for the tests now. The first release sets the tag and the digest of the
+# published image here (step 7 of the plan).
+#
+# The ports listen on the loopback address only. The web app has no login, so it stays
+# on the server and is reached with an SSH tunnel, as the guide says.
+#
+# The db service is in the profile db. The normal install writes COMPOSE_PROFILES=db
+# into the .env, so it starts the db container as before. The --no-db install writes
+# no COMPOSE_PROFILES, and Compose starts store and ui only. The depends_on of db has
+# required: false, so Compose starts store and ui without the db service, and the
+# store reaches the Postgres of this machine with its settings. The minimum Compose
+# version that holds required: false is 2.20.2, and install.sh checks it.
+#
+# store and ui hold extra_hosts for host.docker.internal, the name of this machine in
+# the containers. On Linux the name does not exist without that line. On Docker
+# Desktop the name exists already, and the line keeps it.
+#
+# The file pins no subnet: the normal install takes the subnet that Docker picks.
+# The --no-db install (the Postgres of this machine) appends a networks block
+# (ipam.config.subnet) to the copy of this file in the install folder, so a
+# later down and up gets the same subnet for the line of pg_hba.conf (the
+# guide).
+services:
+  db:
+    image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    # The profile db. The normal install activates it with COMPOSE_PROFILES=db in the
+    # .env. The --no-db install activates no profile, and the db service stays out.
+    profiles:
+      - db
+    # The secrets of the install, written by `kenweave init` (phase 1). The db
+    # container reads the user and the password of the database from this file,
+    # under its own names.
+    env_file:
+      - .env.secrets
+    environment:
+      # The database name is not a secret. It comes from the .env of the install
+      # folder, with the default of the install.
+      POSTGRES_DB: ${POSTGRES_DB:-kenweave}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kenweave} -d ${POSTGRES_DB:-kenweave}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  store:
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0-rc1}
+    depends_on:
+      db:
+        condition: service_healthy
+        # The --no-db install starts no db service. required: false keeps the start
+        # of the store, and the store finds the database with its own settings.
+        required: false
+    # The name of this machine in the containers, for a Postgres on this machine
+    # (the --no-db install). On Docker Desktop the name exists already.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # The secrets (the database password) from the file. The host, the port and the
+    # database name are not secret: they come from the .env of the install folder.
+    env_file:
+      - .env.secrets
+    environment:
+      KENWEAVE_DB_HOST: ${KENWEAVE_DB_HOST:-db}
+      KENWEAVE_DB_PORT: ${KENWEAVE_DB_PORT:-5432}
+      KENWEAVE_DB_NAME: ${KENWEAVE_DB_NAME:-kenweave}
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  # The web app. It has no login. It listens on the host loopback address only.
+  ui:
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0-rc1}
+    command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+      store:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # The secrets (the database password and the key of the web app) from the file.
+    env_file:
+      - .env.secrets
+    environment:
+      KENWEAVE_DB_HOST: ${KENWEAVE_DB_HOST:-db}
+      KENWEAVE_DB_PORT: ${KENWEAVE_DB_PORT:-5432}
+      KENWEAVE_DB_NAME: ${KENWEAVE_DB_NAME:-kenweave}
+    ports:
+      - "127.0.0.1:8090:8090"
+
+volumes:
+  pgdata:

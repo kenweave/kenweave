@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% set k = key %}
+{% block title %}Key: {{ k.name }}{% endblock %}
+{% block content %}
+<p><a href="/keys">All the keys</a></p>
+<h1><code>{{ k.name }}</code></h1>
+<p class="muted">The key of the store. The page shows no key value and no hash. A label and a person that the key of this page does not hold do not show.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+{% if not admin_writes %}<p class="muted">Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on.</p>{% endif %}
+<section class="card">
+  <h2>Role and kind</h2>
+  <dl class="dl">
+    <dt>Role</dt><dd>{{ k.role }}</dd>
+    <dt>Kind</dt><dd>{{ k.kind }}</dd>
+  </dl>
+  {% if admin_writes %}
+  <div class="row">
+    <form method="post" action="/admin/keys/{{ k.name }}/role">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="role">Role</label>
+      <select class="select" id="role" name="role">
+        <option value="member"{% if k.role != "admin" %} selected{% endif %}>member</option>
+        {% if k.kind == "person" %}
+        <option value="admin"{% if k.role == "admin" %} selected{% endif %}>admin</option>
+        {% endif %}
+      </select>
+      <button class="btn btn-secondary">Set role</button>
+    </form>
+    <form method="post" action="/admin/keys/{{ k.name }}/kind">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="kind">Kind</label>
+      <select class="select" id="kind" name="kind">
+        <option value="agent"{% if k.kind == "agent" %} selected{% endif %}>agent</option>
+        <option value="person"{% if k.kind == "person" %} selected{% endif %}>person</option>
+      </select>
+      <button class="btn btn-secondary">Set kind</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Person</h2>
+  {% if k.person %}<p dir="auto">{{ k.person }}</p>
+  {% elif k.person_hidden %}<p class="muted">A person is set, not visible to this key.</p>
+  {% else %}<p class="muted">No person.</p>{% endif %}
+  {% if admin_writes %}
+  <form method="post" action="/admin/keys/{{ k.name }}/person">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="person">Person</label>
+    <select class="select" id="person" name="person_id">
+      {% if k.person_hidden %}
+      <option value="keep" selected>keep the hidden person</option>
+      <option value="">clear the person</option>
+      {% else %}
+      <option value="">{% if k.person_id %}clear the person{% else %}no person{% endif %}</option>
+      {% endif %}
+      {% for p in people %}<option value="{{ p.id }}"{% if p.id == k.person_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary">Set person</button>
+  </form>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Labels</h2>
+  {% if k.labels %}
+  {% if admin_writes %}
+  <div class="pill-row">
+    {% for l in k.labels %}
+    <form method="post" action="/admin/keys/{{ k.name }}/revoke">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="label" value="{{ l }}">
+      <span class="pill">{{ l }}</span>
+      <button class="btn btn-danger">Revoke</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p>{% for l in k.labels %}<span class="pill">{{ l }}</span> {% endfor %}</p>
+  {% endif %}
+  {% else %}<p class="muted">No labels that this key sees.</p>{% endif %}
+  {% if k.hidden_labels %}<p class="muted">The key holds more labels, not visible to this key.</p>{% endif %}
+  {% if admin_writes %}
+  {% if grantable %}
+  <form method="post" action="/admin/keys/{{ k.name }}/grant">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="grant">Grant a label</label>
+    <select class="select" id="grant" name="label">
+      {% for l in grantable %}<option value="{{ l }}">{{ l }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary">Grant</button>
+  </form>
+  {% else %}<p class="muted">No label left to grant.</p>{% endif %}
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Requester proof</h2>
+  {% if k.public_key %}
+  <dl class="dl">
+    <dt>Public key</dt><dd><code>{{ k.public_key }}</code></dd>
+    {% if k.fingerprint %}<dt>Fingerprint</dt><dd><code>{{ k.fingerprint }}</code></dd>{% endif %}
+  </dl>
+  {% else %}<p class="muted">No public key. The key cannot sign the requester proof.</p>{% endif %}
+  {% if admin_writes %}
+  <form method="post" action="/admin/keys/{{ k.name }}/requester-key">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="public_key">Public key</label>
+    <input class="input" id="public_key" name="public_key" value="{{ k.public_key or '' }}" placeholder="the base64 of the raw key">
+    <p class="help">An empty value clears the key.</p>
+    <button class="btn btn-secondary">Set key</button>
+  </form>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Access</h2>
+  <dl class="dl">
+    <dt>Access</dt><dd>{{ k.access }}</dd>
+    <dt>Default label</dt>
+    <dd>{% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">not visible to this key</span>{% else %}-{% endif %}</dd>
+    <dt>Field groups</dt><dd>{{ k.fields | join(", ") or "-" }}</dd>
+  </dl>
+</section>
+<section class="card">
+  <h2>State</h2>
+  <p>The key is {{ "active" if k.active else "disabled" }}.</p>
+  {% if admin_writes %}
+  <form method="post" action="/admin/keys/{{ k.name }}/{{ 'disable' if k.active else 'enable' }}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn {{ 'btn-danger' if k.active else 'btn-secondary' }}">{{ "Disable" if k.active else "Enable" }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

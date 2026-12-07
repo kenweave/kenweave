@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}{{ scheme.label }}{% endblock %}
+{% block content %}
+<h1>{{ scheme.label }}</h1>
+<p class="muted"><code>{{ scheme.code }}</code>{% if scheme.definition %} &mdash; <span dir="auto">{{ scheme.definition }}</span>{% endif %}</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<table class="table table-compact">
+  <tr><th>Code</th><th>Label</th><th>Definition</th><th>Broader</th><th>Order</th><th>Active</th>{% if scope.can_write %}<th></th>{% endif %}</tr>
+  {% for t in terms %}
+  <tr>
+    <td><code>{{ t.code }}</code></td>
+    <td dir="auto">{{ t.label or t.code }}{% if t.alternatives %} <span class="muted">({% for l, alts in t.alternatives.items() %}{{ l }}: {{ alts | join(', ') }}{% if not loop.last %}; {% endif %}{% endfor %})</span>{% endif %}</td>
+    <td dir="auto">{{ t.definition or '' }}</td>
+    <td>{{ t.broader or '' }}</td>
+    <td>{{ t.sort_order }}</td>
+    <td>{{ 'yes' if t.is_active else 'no' }}</td>
+    {% if scope.can_write %}<td>
+    {# A first click opens the form. A second click sends it. #}
+    <details class="inline"><summary class="quiet">Edit…</summary>
+    <form method="post" action="/vocabulary/{{ scheme.code }}/terms/{{ t.id }}/edit">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <table class="table table-compact">
+        <tr><th></th>{% for l in langs %}<th>{{ lang_labels[l] }}</th>{% endfor %}</tr>
+        <tr><th>Label</th>
+          {% for l in langs %}<td><input class="input" id="label_{{ t.id }}_{{ l }}" name="label_{{ l }}" value="{{ t.labels.get(l, '') }}" dir="auto"></td>{% endfor %}</tr>
+        <tr><th>Alternatives</th>
+          {% for l in langs %}<td><input class="input" id="alt_{{ t.id }}_{{ l }}" name="alt_{{ l }}" value="{{ t.alternatives.get(l, []) | join(', ') }}" dir="auto" placeholder="comma separated"></td>{% endfor %}</tr>
+      </table>
+      <label for="definition_{{ t.id }}">Definition</label>
+      <input class="input" id="definition_{{ t.id }}" name="definition" value="{{ t.definition or '' }}" dir="auto">
+      <label for="broader_{{ t.id }}">Broader term</label>
+      <select class="select" id="broader_{{ t.id }}" name="broader">
+        <option value="">none</option>
+        {% for c in term_codes %}
+        {% if c != t.code %}<option value="{{ c }}"{% if c == t.broader %} selected{% endif %}>{{ c }}</option>{% endif %}
+        {% endfor %}
+      </select>
+      <p class="muted small">Choose a broader term only if this word is a kind of that word. Leave it at none if no word fits.</p>
+      <label for="sort_order_{{ t.id }}">Sort order</label>
+      <input class="input w-6" id="sort_order_{{ t.id }}" name="sort_order" value="{{ t.sort_order }}">
+      <label><input type="checkbox" name="is_active"{% if t.is_active %} checked{% endif %}> active</label>
+      <p><button class="btn btn-primary">Save</button></p>
+    </form>
+    </details>
+    </td>{% endif %}
+  </tr>
+  {% else %}<tr><td colspan="{{ 7 if scope.can_write else 6 }}" class="muted">No terms.</td></tr>{% endfor %}
+</table>
+{% if scheme.code == 'place_category' %}
+<h2>Suggested words</h2>
+<p class="muted">The bots suggested these words. One click adds the word to the list and gives it to the waiting places. A waiting place has the category other or no category.</p>
+<table class="table table-compact">
+  <tr><th>Word</th><th>Suggestions</th><th>Waiting places</th><th></th></tr>
+  {% for g in suggested %}
+  <tr>
+    <td dir="auto">{{ g.word }}</td>
+    <td>{{ g.count }}</td>
+    <td>{% for p in g.waiting %}<a href="/households/{{ p.id }}" dir="auto">{{ p.name or p.id }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="muted">none</span>{% endfor %}</td>
+    <td>
+      {% if scope.can_write %}
+      <form method="post" action="/categories/apply-word">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="word" value="{{ g.word }}">
+        <button class="btn btn-primary">Use the word</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}<tr><td colspan="4" class="muted">No suggested words.</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if scope.can_write %}
+<details>
+<summary>Add a term</summary>
+<form method="post" action="/vocabulary/{{ scheme.code }}/terms">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="code">Code</label>
+  <input class="input" id="code" name="code" value="{{ word or '' }}">
+  <table class="table table-compact">
+    <tr><th></th>{% for l in langs %}<th>{{ lang_labels[l] }}</th>{% endfor %}</tr>
+    <tr><th>Label</th>
+      {% for l in langs %}<td><input class="input" id="label_{{ l }}" name="label_{{ l }}" dir="auto"></td>{% endfor %}</tr>
+    <tr><th>Alternatives</th>
+      {% for l in langs %}<td><input class="input" id="alt_{{ l }}" name="alt_{{ l }}" dir="auto" placeholder="comma separated"></td>{% endfor %}</tr>
+  </table>
+  <label for="definition">Definition</label>
+  <input class="input" id="definition" name="definition" dir="auto">
+  <label for="broader">Broader term</label>
+  <select class="select" id="broader" name="broader">
+    <option value="">none</option>
+    {% for c in term_codes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+  </select>
+  <p class="muted small">Choose a broader term only if this word is a kind of that word. Leave it at none if no word fits.</p>
+  <label for="sort_order">Sort order</label>
+  <input class="input w-6" id="sort_order" name="sort_order" value="0">
+  <p class="muted small">The code and a label whose normal form another active term of the scheme already uses are refused.</p>
+  <p><button class="btn btn-primary">Add the term</button></p>
+</form>
+</details>
+{% endif %}
+{% endblock %}

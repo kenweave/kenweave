@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kenweave"
-version = "0.0.1"
+version = "0.1.0-rc1"
 description = "The scoped people graph for AI agents, as an MCP server. Pre-alpha: in development."
 readme = "README.md"
 license = "Apache-2.0"
@@ -22,7 +22,44 @@ classifiers = [
 ]
 # No dependencies yet: 0.0.1 holds only the version. The code of the store comes in a
 # later release.
-dependencies = []
+dependencies = [
+    "annotated-types==0.8.0",
+    "anyio==4.16.0",
+    "attrs==26.1.0",
+    "cffi==2.1.1",
+    "click==8.5.0",
+    "cryptography==50.0.2",
+    "h11==0.16.0",
+    "httpcore2==2.16.0",
+    "httpx2==2.16.0",
+    "idna==3.20",
+    "Jinja2==3.1.6",
+    "jsonschema==4.26.0",
+    "jsonschema-specifications==2025.9.1",
+    "MarkupSafe==3.0.4",
+    "mcp==2.3.0",
+    "mcp-types==2.3.0",
+    "opentelemetry-api==1.45.2",
+    "psycopg==3.3.6",
+    "psycopg-binary==3.3.6",
+    "psycopg-pool==3.3.3",
+    "pycparser==3.12",
+    "pydantic==2.14.2",
+    "pydantic_core==2.50.2",
+    "PyJWT==2.15.1",
+    "python-multipart==0.0.33",
+    "referencing==0.37.0",
+    "rpds-py==2026.9.1",
+    "sse-starlette==3.6.0",
+    "starlette==1.10.0",
+    "truststore==0.10.5",
+    "typing-inspection==0.4.4",
+    "typing_extensions==4.16.0",
+    "uvicorn==0.54.0"
+]
+
+[project.scripts]
+kenweave = "kenweave.__main__:main"
 
 [project.urls]
 Homepage = "https://kenweave.com"
@@ -38,9 +75,33 @@ include = ["/src/kenweave", "/README.md", "/LICENSE", "/pyproject.toml"]
 packages = ["src/kenweave"]
 
 [tool.ruff]
-target-version = "py314"
 line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
 
 [tool.ruff.lint]
-# Pyflakes, pycodestyle, import order, pyupgrade, bugbear, simplify.
-select = ["F", "E", "W", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assert and fixed dev keys.
+"tests/*" = ["S101", "S105", "S106"]
+# The seed holds fixed development keys.
+"src/kenweave/seed.py" = ["S105", "S106"]
+# This module imports the pytest fixtures world and base_url from test_http.
+"tests/test_tool_errors.py" = ["F811"]
+"tests/test_requester.py" = ["F811"]
+"tests/test_review_action.py" = ["F811"]
+"tests/test_people_requester_plugin.py" = ["F811"]
+"tests/test_mcp_check.py" = ["F811"]
+
+# The service layer uses assert to narrow the type of a row that SQL always returns.
+"src/kenweave/service.py" = ["S101"]
+"src/kenweave/keys.py" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# The migrations go into the wheel: a plain pip install must find them.
+[tool.hatch.build.force-include]
+migrations = "kenweave/migrations"

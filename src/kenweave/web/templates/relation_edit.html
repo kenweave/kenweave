@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Edit the relation{% endblock %}
+{% block content %}
+<h1>Edit the relation</h1>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<p>
+  <a href="/{{ 'households' if rel.subject.type == 'place' else 'people' }}/{{ rel.subject.id }}" dir="auto">{{ rel.subject.name or rel.subject.description }}</a>
+  <span class="muted">{{ rel.predicate }}</span>
+  <a href="/{{ 'households' if rel.object.type == 'place' else 'people' }}/{{ rel.object.id }}" dir="auto">{{ rel.object.name or rel.object.description }}</a>
+</p>
+<form method="post" action="/relations/{{ rel.id }}/edit">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="{{ next }}">
+  <div class="row">
+    <div><label for="start_date">Start date (empty: no date)</label>
+      <input class="input" id="start_date" type="date" name="start_date" value="{{ rel.start_date or '' }}"></div>
+    <div><label for="end_date">End date (empty: no date)</label>
+      <input class="input" id="end_date" type="date" name="end_date" value="{{ rel.end_date or '' }}"></div>
+    {% if rel.predicate in ('friend', 'knows') %}{# Only these two switch in place. Another type is a delete and a new relation. #}
+    <div><label for="predicate">Type</label>
+      <select class="select" id="predicate" name="predicate">
+        <option value="friend" {{ 'selected' if rel.predicate == 'friend' }}>friend</option>
+        <option value="knows" {{ 'selected' if rel.predicate == 'knows' }}>acquaintance</option>
+      </select></div>
+    {% endif %}
+    {% if rel.predicate == 'parent' %}
+    <div><label for="qualifier">Qualifier</label>
+      <select class="select" id="qualifier" name="qualifier">
+        <option value="" {{ 'selected' if not rel.qualifier }}>unknown</option>
+        {% for q in qualifiers %}<option value="{{ q }}" {{ 'selected' if rel.qualifier == q }}>{{ q }}</option>{% endfor %}
+      </select></div>
+    {% endif %}
+  </div>
+  <div class="row">
+    <div><label for="role">Role</label>
+      <input class="input" id="role" name="role" value="{{ rel.role or '' }}" list="role-list" dir="auto">
+      <datalist id="role-list">{% for r in roles %}<option value="{{ r }}"></option>{% endfor %}</datalist>
+      <p class="muted small">For example the pupil, the teacher or the employee. Leave it empty if the link has no role.</p></div>
+  </div>
+  <p><button class="btn btn-primary">Save</button> <a href="{{ next }}">Cancel</a></p>
+</form>
+{% endblock %}

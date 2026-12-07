@@ -1,0 +1,107 @@
+# CI of kenweave: the format check, the linter and the test suite against a real
+# Postgres 18 (the job test), and the audit of the pinned packages (the job audit).
+#
+# The jobs run on the GitHub-hosted runners (ubuntu-24.04), never on a self-hosted
+# runner. A public repo takes pull requests from anyone: a self-hosted runner would
+# run that code on the private server. Postgres is a service container, pinned by tag
+# and digest. A pull request may merge only when both jobs are green.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      # Postgres 18 as a service container, pinned by tag and digest (AGENTS.md,
+      # "Versions"). It holds no real data: the tests make and drop their own
+      # databases in it.
+      postgres:
+        image: postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+        env:
+          POSTGRES_USER: people
+          POSTGRES_PASSWORD: people-ci
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U people -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      # Pinned to the commit of the release, with the version in a comment.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # One source for the test tools: requirements-dev.txt (exported, exact pins).
+      - name: Install the packages
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-cache-dir -r requirements-dev.txt
+          .venv/bin/pip install --no-cache-dir --no-deps .
+
+      - name: Check the format
+        run: .venv/bin/ruff format --check .
+
+      - name: Run the linter
+        run: .venv/bin/ruff check .
+
+      # The test Postgres is the service container. With four xdist workers each
+      # worker uses its own databases (the worker ID is in the name). The package is
+      # installed in the venv, so the migrations are pointed at by KENWEAVE_MIGRATIONS_DIR,
+      # as in the image.
+      - name: Run the tests
+        env:
+          KENWEAVE_TEST_DB_HOST: localhost
+          KENWEAVE_TEST_DB_PORT: "5432"
+          KENWEAVE_TEST_DB_USER: people
+          PGPASSWORD: people-ci
+          KENWEAVE_MIGRATIONS_DIR: ${{ github.workspace }}/migrations
+        run: .venv/bin/pytest -q -n 4
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # pip-audit gets its own venv. Its packages stay out of the venv of the store.
+      - name: Install pip-audit
+        run: |
+          python -m venv .audit-venv
+          .audit-venv/bin/pip install --no-cache-dir --no-deps -r requirements-audit.txt
+
+      # --no-deps: the files pin every package, so pip-audit checks exactly these
+      # versions and resolves nothing.
+      - name: Check the pinned packages
+        run: >-
+          .audit-venv/bin/pip-audit --no-deps --disable-pip --progress-spinner off
+          -r requirements.txt -r requirements-dev.txt -r requirements-audit.txt

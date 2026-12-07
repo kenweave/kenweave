@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Label: {{ label.name }}{% endblock %}
+{% block content %}
+<h1>{{ label.name }}</h1>
+<p class="muted">The people, places, households, projects and events with this label that the key of this page can see.</p>
+<p><a href="/labels/{{ label.id }}/policy">The policy of the label</a></p>
+<table class="table table-compact">
+  <tr><th>Type</th><th>Name</th><th>Other labels</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.type }}</td>
+    <td dir="auto"><a href="{{ r.link }}">{{ r.name or "(no name)" }}</a></td>
+    <td>{{ r.other | join(", ") or "-" }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="3" class="muted">No entities.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

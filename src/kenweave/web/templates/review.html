@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block content %}
+<h1>Contact review</h1>
+<p class="muted">The items that are due by the policy of a label, grouped by kind, newest first.
+The list has no person the key cannot see.</p>
+{% if not groups %}
+<p>Nothing is due.</p>
+{% endif %}
+{% for kind, group in groups %}
+<h2>{{ kind }} ({{ group|length }})</h2>
+<table class="table table-compact">
+  <tr><th>Person</th><th>Date</th><th>Label</th></tr>
+  {% for item in group %}
+  <tr>
+    <td><a href="/review/{{ item.id }}" dir="auto">{{ item.name }}</a></td>
+    <td>{{ item.date }}</td>
+    <td>{{ item.label or '' }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endfor %}
+{% endblock %}

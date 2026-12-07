@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+<p class="muted">The keys and the labels of the store. The data pages keep the scope of the key.</p>
+<ul>
+  <li><a href="/keys">Keys</a> - the keys with their labels, their default label, their field groups and their state. The page shows no key value and no hash.</li>
+  <li><a href="/labels">Labels</a> - the labels with the count of their entities. A click on a label lists its entities.</li>
+  {% if show_audit %}<li><a href="/audit">Audit</a> - the audit summary of the last 30 days, one line per day and key, with the detail of the rows.</li>{% endif %}
+</ul>
+{% endblock %}

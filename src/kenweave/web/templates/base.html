@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}People{% endblock %} - kenweave</title>
+{# theme.js has no defer: it must set data-theme before the first paint. #}
+<script src="/static/design/theme.js"></script>
+<link rel="stylesheet" href="/static/design/tokens.css">
+<link rel="stylesheet" href="/static/design/components.css">
+<link rel="stylesheet" href="/static/web.css">
+</head>
+<body>
+{% macro nav(href, text, prefixes) -%}
+<a href="{{ href }}"{% if (href == '/' and path == '/') or (href != '/' and path.startswith(href)) or path.startswith(prefixes) %} aria-current="page"{% endif %}>{{ text }}</a>
+{%- endmacro %}
+<nav class="navbar" aria-label="Main">
+  <a href="https://kenweave.com" class="navbar-brand" aria-label="Kenweave" target="_blank" rel="noopener">
+    <img src="/static/design/horizontal-logo-light.webp" alt="" class="logo-light" width="640" height="226">
+    <img src="/static/design/horizontal-logo-dark.webp" alt="" class="logo-dark" width="640" height="226">
+  </a>
+  <div class="navbar-links">
+    {{ nav('/', 'People', ('/people', '/merge')) }}
+    {{ nav('/households', 'Households and places', ('/places',)) }}
+    {{ nav('/projects', 'Projects', ()) }}
+    {{ nav('/vocabulary', 'Vocabulary', ('/categories',)) }}
+    {{ nav('/suggestions', 'Suggestions', ()) }}
+    {{ nav('/import', 'Import vCard', ()) }}
+    {% if scope and scope.role == "admin" %}{{ nav('/review', 'Review', ()) }}{% endif %}
+  </div>
+  <div class="navbar-end">
+    {% if scope and scope.role == "admin" %}{{ nav('/admin', 'Admin', ('/labels', '/keys', '/audit')) }}{% endif %}
+    {% if scope %}<span class="key">Key: {{ scope.name }}{% if not scope.can_write %} (read only){% endif %}</span>{% endif %}
+    <button type="button" class="theme-toggle" aria-label="Toggle dark mode">
+      <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="5"></circle>
+        <line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line>
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+        <line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line>
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+      </svg>
+      <svg class="moon-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+      </svg>
+    </button>
+  </div>
+</nav>
+<main>
+{% if done and done in messages %}<p class="alert alert-success">{{ messages[done] }}</p>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

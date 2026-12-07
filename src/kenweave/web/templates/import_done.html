@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Import done{% endblock %}
+{% block content %}
+<h1>Import done</h1>
+<p class="alert alert-success">{{ report|length }} {{ 'card' if report|length == 1 else 'cards' }} written.</p>
+<ul>
+  {% for r in report %}
+  <li><a href="/people/{{ r.person_id }}">{{ r.name }}</a> - {{ 'new person' if r.action == 'create' else 'added to a person' }}
+    {%- if r.household %}, {{ 'new household' if r.household.created else 'existing household' }}{% endif %}
+    {%- if r.company %}, {{ 'new company' if r.company.created else 'existing company' }}{% endif %}</li>
+  {% endfor %}
+</ul>
+<p><a href="/">Back to the list of people</a></p>
+{% endblock %}

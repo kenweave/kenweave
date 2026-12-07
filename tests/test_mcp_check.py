@@ -1,0 +1,73 @@
+"""The `kenweave mcp check` command: the store answers a tool call with each key of
+keys.txt, and no key value reaches the output.
+
+The agent that runs the command must not read keys.txt (the rule for an agent).
+The command reads the file itself, makes one real tool call per key against the
+running store, and prints the name of the key, never the value.
+"""
+
+from kenweave import admin_cli, mcp_check
+from kenweave.seed import DEV_KEYS
+
+from .test_http import base_url  # noqa: F401  (module fixture)
+
+
+def _args(*argv: str):
+    """One mcp check namespace, through the real parser, so the wiring is tested too."""
+    return admin_cli.build_parser().parse_args(["mcp", "check", *argv])
+
+
+def test_mcp_check_is_dispatched_without_a_database(tmp_path):
+    # The command talks to the running store over the endpoint. It must run without
+    # the settings of a database, so it dispatches without a connection, as init.
+    (tmp_path / "keys.txt").write_text("first-bot  x\n")
+    rc = admin_cli.run(
+        ["mcp", "check", "--dir", str(tmp_path), "--url", "http://127.0.0.1:59999/mcp"]
+    )
+    assert rc == 1
+
+
+def test_the_store_answers_with_the_key_and_never_the_value(tmp_path, capsys, base_url):
+    key = DEV_KEYS["family-bot"]
+    (tmp_path / "keys.txt").write_text(f"first-bot  {key}\n")
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url))
+    assert rc == 0
+    out = capsys.readouterr()
+    assert "The store answered the tool call with the key 'first-bot'." in out.out
+    assert "All the keys of keys.txt work with the store." in out.out
+    assert key not in out.out
+    assert key not in out.err
+
+
+def test_the_check_fails_on_a_key_the_store_refuses(tmp_path, capsys, base_url):
+    (tmp_path / "keys.txt").write_text("first-bot  wrong-key-0000\n")
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url))
+    assert rc == 1
+    out = capsys.readouterr()
+    assert "The key 'first-bot': the store refused the key." in out.out
+    assert "wrong-key-0000" not in out.out
+    assert "wrong-key-0000" not in out.err
+
+
+def test_the_check_fails_on_a_store_that_does_not_answer(tmp_path, capsys):
+    (tmp_path / "keys.txt").write_text("first-bot  some-key-1111\n")
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", "http://127.0.0.1:59999/mcp"))
+    assert rc == 1
+    out = capsys.readouterr()
+    assert "the store did not answer" in out.out
+    assert "some-key-1111" not in out.out
+
+
+def test_the_check_needs_the_keys_file(tmp_path, capsys, base_url):
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url))
+    assert rc == 1
+    out = capsys.readouterr()
+    assert "keys.txt is missing" in out.err
+
+
+def test_the_check_needs_a_key_line(tmp_path, capsys, base_url):
+    (tmp_path / "keys.txt").write_text("# no key yet\n")
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url))
+    assert rc == 1
+    out = capsys.readouterr()
+    assert "holds no key" in out.err

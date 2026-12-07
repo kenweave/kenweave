@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}No key{% endblock %}
+{% block content %}
+<h1>No valid key</h1>
+<p class="alert alert-error">The web app has no valid store key. Make a key, then set <code>KENWEAVE_UI_KEY</code> and restart the web app.</p>
+<pre>kenweave labels add family
+kenweave keys add --name <your name> --access write --labels all \
+    --fields all --default-label family</pre>
+<p class="muted small">In Docker Compose, put <code>docker compose exec server</code> before each command. The key command prints the key one time.</p>
+{% endblock %}

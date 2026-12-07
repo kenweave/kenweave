@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Policy: {{ label.name }}{% endblock %}
+{% block content %}
+<h1>Policy: {{ label.name }}</h1>
+<p class="muted">The policy of the label, in days. A label without a policy has no reviews and no deadlines. A person with two labels with a policy gets the shorter period of each rule.</p>
+{% if policy %}
+<p dir="auto">
+  Review: after {{ policy.review_no_contact_days or "never" }} days without contact,
+  after {{ policy.review_web_days or "never" }} days for a web source.
+  The notice goes out within {{ policy.notice_days or "no deadline" }} days.
+  {% if policy.lookup_needs_purpose %}A web source without a purpose fails.{% endif %}
+  {% if policy.policy_url %}<a href="{{ policy.policy_url }}" rel="noopener">The policy</a>{% endif %}
+</p>
+{% else %}
+<p class="muted">No policy for this label.</p>
+{% endif %}
+{% if admin_writes %}
+<h2>Set the policy</h2>
+<form method="post" action="/labels/{{ label.id }}/policy">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <table class="table table-compact">
+    <tr>
+      <th>Days without contact, then review</th>
+      <td><input class="input" name="review_no_contact_days" value="{{ policy.review_no_contact_days if policy else '' }}"></td>
+    </tr>
+    <tr>
+      <th>Days for a web source, then review</th>
+      <td><input class="input" name="review_web_days" value="{{ policy.review_web_days if policy else '' }}"></td>
+    </tr>
+    <tr>
+      <th>Days for the notice</th>
+      <td><input class="input" name="notice_days" value="{{ policy.notice_days if policy else '' }}"></td>
+    </tr>
+    <tr>
+      <td colspan="2"><label><input type="checkbox" name="lookup_needs_purpose" {{ 'checked' if policy and policy.lookup_needs_purpose }}>A web source needs a purpose</label></td>
+    </tr>
+    <tr>
+      <th>The policy, URL</th>
+      <td><input class="input" name="policy_url" value="{{ policy.policy_url if policy else '' }}"></td>
+    </tr>
+  </table>
+  <p><button class="btn btn-primary">Save the policy</button></p>
+</form>
+{% if policy %}
+<h2>Clear the policy</h2>
+<form method="post" action="/labels/{{ label.id }}/policy/clear">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p><button class="btn btn-danger">Clear the policy</button></p>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

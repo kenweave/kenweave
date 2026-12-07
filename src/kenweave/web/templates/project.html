@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }}{% endblock %}
+{% block content %}
+<h1 dir="auto">{{ project.name }}</h1>
+<p class="muted">{{ project.status or 'active' }}</p>
+{% if project.description %}<p dir="auto">{{ project.description }}</p>{% endif %}
+{% if 'properties' in scope.fields and project.links %}
+<h2>Links</h2>
+<ul>
+  {% for lk in project.links %}<li dir="auto">{{ lk.site }}: <a href="{{ lk.url }}">{{ lk.url }}</a></li>{% endfor %}
+</ul>
+{% endif %}
+{% if scope.can_write %}<p><a href="/projects/{{ project.id }}/edit">Edit this project</a></p>{% endif %}
+<h2>Members</h2>
+<table class="table table-compact">
+  {% for m in members %}
+  <tr><td dir="auto"><a href="/people/{{ m.person.id }}">{{ m.person.name or m.person.description }}</a></td>
+      <td class="muted small">{% if m.role %}<span dir="auto">{{ m.role }}</span>{% else %}—{% endif %}
+        {% if m.start_date %}from {{ m.start_date }}{% endif %} {% if m.end_date %}until {{ m.end_date }}{% endif %}
+        {% if not m.current %}<span class="muted">(ended)</span>{% endif %}</td>
+      <td>{% if scope.can_write %}
+        <a href="/relations/{{ m.link_id }}/edit?next=/projects/{{ project.id }}">Edit</a>
+        <details class="inline"><summary class="quiet">Delete…</summary>
+        <form method="post" action="/relations/{{ m.link_id }}/delete" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/projects/{{ project.id }}">
+          <button class="btn btn-danger">Delete this relation</button></form></details>
+        {% if not m.end_date %}
+        <details class="inline"><summary class="quiet">End…</summary>
+        <form method="post" action="/relations/{{ m.link_id }}/end" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/projects/{{ project.id }}">
+          <input class="input" type="date" name="end_date" aria-label="End date"> <button class="btn btn-secondary">Save</button></form></details>{% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No members.</td></tr>{% endfor %}
+</table>
+{% if scope.can_write and 'relations' in scope.fields %}
+<h2>Add a member</h2>
+<form method="post" action="/members" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="place_id" value="{{ project.id }}">
+  <input type="hidden" name="predicate" value="member_of">
+  <input type="hidden" name="next" value="/projects/{{ project.id }}">
+  <div class="row">
+    <span class="narrow">member of</span>
+    <select class="select" name="person_id" required><option value="">Choose a person</option>
+      {% for o in people %}<option value="{{ o.id }}">{{ o.name or o.description }}</option>{% endfor %}</select>
+    <input class="input" name="role" placeholder="Role, for example founder or advisor" list="role-list" dir="auto">
+    <datalist id="role-list">{% for r in roles %}<option value="{{ r }}"></option>{% endfor %}</datalist>
+    <label>Start <input class="input" type="date" name="start_date"></label>
+    <label>End <input class="input" type="date" name="end_date"></label>
+  </div>
+  <button class="btn btn-primary">Add the member</button>
+</form>
+{% endif %}
+{% endblock %}

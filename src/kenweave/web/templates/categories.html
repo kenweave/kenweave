@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Categories{% endblock %}
+{% block content %}
+<h1>Categories</h1>
+<p class="muted">A place gets one word from this list. When the list has no word for a place, add the word below or use a suggested word. A bot never adds a word. The bots see a new word after a restart of the MCP server and of the gateway.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<table class="table table-compact">
+  {% for c in categories %}
+  <tr><td>{{ c }}</td></tr>
+  {% else %}<tr><td class="muted">No categories yet.</td></tr>{% endfor %}
+</table>
+<h2>Suggested words</h2>
+<p class="muted">The bots suggested these words. One click adds the word to the list and gives it to the waiting places. A waiting place has the category other or no category. A place with another category keeps it.</p>
+<table class="table table-compact">
+  <tr><th>Word</th><th>Suggestions</th><th>Waiting places</th><th></th></tr>
+  {% for g in suggested %}
+  <tr>
+    <td>{{ g.word }}</td>
+    <td>{{ g.count }}</td>
+    <td>
+      {% for p in g.waiting %}<a href="/households/{{ p.id }}">{{ p.name or p.id }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="muted">none</span>{% endfor %}
+    </td>
+    <td>
+      {% if scope.can_write %}
+      <form method="post" action="/categories/apply-word">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="word" value="{{ g.word }}">
+        <button class="btn btn-primary">Use the word</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="4" class="muted">No suggested words.</td></tr>
+  {% endfor %}
+</table>
+{% if scope.can_write %}
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="category">A new word</label>
+  <input class="input" id="category" name="category" value="{{ word or '' }}" placeholder="for example archery_club">
+  <p class="muted small">Lower case, letters and numbers, one underscore between the parts.</p>
+  <p><button class="btn btn-primary">Add the word</button> <a href="/households">Cancel</a></p>
+</form>
+{% endif %}
+{% endblock %}

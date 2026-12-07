@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Delete the value{% endblock %}
+{% block content %}
+<h1>Delete the value?</h1>
+{% if value.field == 'channels' %}
+<p dir="auto">{{ value.channel_kinds | join(' and ') }}: {{ value.item }} &mdash;
+the source of the kind {{ value.kind }}{{ ' from ' ~ value.url if value.url }} of the day {{ value.obtained_on }}.</p>
+{% else %}
+<p dir="auto">{{ value.field }}{{ ': ' ~ value.item if value.item }} &mdash;
+the source of the kind {{ value.kind }}{{ ' from ' ~ value.url if value.url }} of the day {{ value.obtained_on }}.</p>
+{% endif %}
+<p>This is not undone by the store. A database dump keeps the value until the dump goes.</p>
+<form method="post" action="/review/{{ person_id }}/value-delete">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="source_id" value="{{ value.id }}">
+  <p><button class="btn btn-danger">Delete the value</button>
+  <a class="quiet" href="/review/{{ person_id }}">Cancel</a></p>
+</form>
+{% endblock %}
