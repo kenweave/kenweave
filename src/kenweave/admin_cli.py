@@ -72,12 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--owner-name", default=None, help="the name of the key for the web app (default: owner)"
     )
     ini.add_argument(
-        "--bot-name",
+        "--bots",
         default=None,
-        help="the name of the key of the first bot (default: first-bot)",
-    )
-    ini.add_argument(
-        "--first-label", default=None, help="the label of the first bot (default: family)"
+        help="the bots of the install: a comma list of family and network, or both "
+        "(default: both). Each bot gets a key with the label of the bot (family, work).",
     )
     ini.add_argument(
         "--no-db",
@@ -130,6 +128,14 @@ def build_parser() -> argparse.ArgumentParser:
     revoke = k.add_parser("revoke", help="remove labels from a key")
     revoke.add_argument("--name", required=True)
     revoke.add_argument("--labels", type=_csv, required=True)
+    kdef = k.add_parser("default", help="change or clear the default label of a key")
+    kdef.add_argument("--name", required=True)
+    kdef.add_argument("--label", help="the new default label (the key must hold the label)")
+    kdef.add_argument(
+        "--clear",
+        action="store_true",
+        help="clear the default label (only a key that reads may hold no default label)",
+    )
     role = k.add_parser("role", help="change the role of a key")
     role.add_argument("--name", required=True)
     role.add_argument("--role", choices=["member", "admin"], required=True)
@@ -533,6 +539,19 @@ def _dispatch(conn: psycopg.Connection, args: argparse.Namespace) -> int:
     elif args.command == "revoke":
         keys.revoke_labels(conn, args.name, args.labels)
         print(f"Labels removed from key '{args.name}'.")
+    elif args.command == "default":
+        if args.clear == (args.label is not None):
+            print(
+                "Error: give the new default label with --label, or use --clear to clear it.",
+                file=sys.stderr,
+            )
+            return 2
+        if args.clear:
+            keys.clear_default_label(conn, args.name)
+            print(f"The key '{args.name}' has no default label.")
+        else:
+            keys.set_default_label(conn, args.name, args.label)
+            print(f"The default label of the key '{args.name}' is now '{args.label}'.")
     else:
         keys.grant_labels(conn, args.name, args.labels)
         print(f"Labels added to key '{args.name}'.")

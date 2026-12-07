@@ -20,7 +20,7 @@ def _args(*argv: str):
 def test_mcp_check_is_dispatched_without_a_database(tmp_path):
     # The command talks to the running store over the endpoint. It must run without
     # the settings of a database, so it dispatches without a connection, as init.
-    (tmp_path / "keys.txt").write_text("first-bot  x\n")
+    (tmp_path / "keys.txt").write_text("family-bot  x\n")
     rc = admin_cli.run(
         ["mcp", "check", "--dir", str(tmp_path), "--url", "http://127.0.0.1:59999/mcp"]
     )
@@ -29,28 +29,28 @@ def test_mcp_check_is_dispatched_without_a_database(tmp_path):
 
 def test_the_store_answers_with_the_key_and_never_the_value(tmp_path, capsys, base_url):
     key = DEV_KEYS["family-bot"]
-    (tmp_path / "keys.txt").write_text(f"first-bot  {key}\n")
+    (tmp_path / "keys.txt").write_text(f"family-bot  {key}\n")
     rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url))
     assert rc == 0
     out = capsys.readouterr()
-    assert "The store answered the tool call with the key 'first-bot'." in out.out
+    assert "The store answered the tool call with the key 'family-bot'." in out.out
     assert "All the keys of keys.txt work with the store." in out.out
     assert key not in out.out
     assert key not in out.err
 
 
 def test_the_check_fails_on_a_key_the_store_refuses(tmp_path, capsys, base_url):
-    (tmp_path / "keys.txt").write_text("first-bot  wrong-key-0000\n")
+    (tmp_path / "keys.txt").write_text("family-bot  wrong-key-0000\n")
     rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url))
     assert rc == 1
     out = capsys.readouterr()
-    assert "The key 'first-bot': the store refused the key." in out.out
+    assert "The key 'family-bot': the store refused the key." in out.out
     assert "wrong-key-0000" not in out.out
     assert "wrong-key-0000" not in out.err
 
 
 def test_the_check_fails_on_a_store_that_does_not_answer(tmp_path, capsys):
-    (tmp_path / "keys.txt").write_text("first-bot  some-key-1111\n")
+    (tmp_path / "keys.txt").write_text("family-bot  some-key-1111\n")
     rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", "http://127.0.0.1:59999/mcp"))
     assert rc == 1
     out = capsys.readouterr()

@@ -118,6 +118,17 @@
     <dd>{% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">not visible to this key</span>{% else %}-{% endif %}</dd>
     <dt>Field groups</dt><dd>{{ k.fields | join(", ") or "-" }}</dd>
   </dl>
+  {% if admin_writes and not k.hidden_default %}
+  <form method="post" action="/admin/keys/{{ k.name }}/default">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="default_label">Default label</label>
+    <select class="select" id="default_label" name="label">
+      <option value="">no default label</option>
+      {% for l in k.labels %}<option value="{{ l }}"{% if k.default_label == l %} selected{% endif %}>{{ l }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary">Set default label</button>
+  </form>
+  {% elif admin_writes %}<p class="muted">The default label is not visible to this key. Change it with the command of the CLI.</p>{% endif %}
 </section>
 <section class="card">
   <h2>State</h2>
