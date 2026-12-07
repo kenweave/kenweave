@@ -4,7 +4,7 @@ name: image
 #
 # Manual trigger only (workflow_dispatch), no tag trigger: a tag of the form v*
 # triggers the publish workflow (the upload to PyPI). A release candidate must not
-# go to PyPI: Walter rejects the approval of the publish run. The job runs in the
+# go to PyPI: the maintainer rejects the approval of the publish run. The job runs in the
 # environment dockerhub, so a reviewer approves each run. The login uses the
 # environment secret DOCKERHUB_TOKEN, and no other step or workflow sees the token.
 #
