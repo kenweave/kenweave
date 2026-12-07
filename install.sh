@@ -33,7 +33,7 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.1.0-rc2"
+RELEASE_TAG="v0.1.0-rc3"
 
 DIR="$HOME/kenweave"
 IMAGE=""
@@ -41,6 +41,8 @@ COMPOSE=""
 NO_DB=0
 FINISH=0
 INIT_ARGS=()
+BOTS_VALUE=""
+OWNER_VALUE=""
 # The minimum Compose version, for the required: false of the depends_on.
 COMPOSE_MIN="2.20.2"
 
@@ -83,14 +85,41 @@ are taken and nothing is asked.
 EOF
 }
 
+# The rule of parse_bots of `kenweave init`, in bash: a comma list of family and
+# network, or both. Both alone gives the two; both mixed with one of the two is a
+# wrong value, as in the Python rule. A --no-db run stops after phase 1, so a
+# wrong value must fail in this run, not at --finish.
+check_bots_value() {
+  local value=$1 token both=0 others=0 unknown=""
+  local -a tokens
+  # Split on the commas only, and trim each part, as the Python rule does. A space
+  # inside a part is part of the value: "family network" is one unknown value.
+  IFS=',' read -r -a tokens <<< "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
+  for token in ${tokens[@]+"${tokens[@]}"}; do
+    token=$(printf '%s' "$token" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    [ -n "$token" ] || continue
+    case $token in
+      both) both=1 ;;
+      family|network) others=1 ;;
+      *) unknown="${unknown:+$unknown, }$token" ;;
+    esac
+  done
+  if [ "$both" = 1 ] && [ "$others" = 1 ]; then
+    unknown="${unknown:+$unknown, }both"
+  fi
+  if [ -n "$unknown" ]; then
+    fail "the value of --bots must be a comma list of family and network, or both. The unknown value: $unknown."
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="$2"; shift 2 ;;
     --image) IMAGE="$2"; shift 2 ;;
     --compose) COMPOSE="$2"; shift 2 ;;
     --yes) INIT_ARGS+=("--yes"); shift ;;
-    --owner-name) INIT_ARGS+=("--owner-name" "$2"); shift 2 ;;
-    --bots) INIT_ARGS+=("--bots" "$2"); shift 2 ;;
+    --owner-name) INIT_ARGS+=("--owner-name" "$2"); OWNER_VALUE="$2"; shift 2 ;;
+    --bots) INIT_ARGS+=("--bots" "$2"); BOTS_VALUE="$2"; shift 2 ;;
     --no-db) NO_DB=1; shift ;;
     --finish) FINISH=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -104,6 +133,21 @@ done
 
 if [ "$NO_DB" = 1 ] && [ "$FINISH" = 1 ]; then
   fail "--no-db and --finish do not go together. One run makes the files, the other finishes them. Use one at a time."
+fi
+
+# A --no-db run stops after phase 1, and --finish takes the bots from .env (the
+# line KENWEAVE_BOTS). A wrong value fails here, before phase 1 writes files.
+if [ "$NO_DB" = 1 ] && [ -n "$BOTS_VALUE" ]; then
+  check_bots_value "$BOTS_VALUE"
+fi
+# The name of the web app key goes into .env as well (the line KENWEAVE_OWNER_NAME).
+# Compose reads .env, so the name keeps to plain characters: a quote, a $ or a line
+# break would change the parse of the file.
+if [ "$NO_DB" = 1 ] && [ -n "$OWNER_VALUE" ]; then
+  case $OWNER_VALUE in
+    *[!A-Za-z0-9._\ -]*)
+      fail "in a --no-db run, the value of --owner-name may hold only letters, digits, spaces, '.', '_' and '-'. The run keeps the name in .env for --finish." ;;
+  esac
 fi
 
 # The mode finish: the folder and the two files, before anything starts.
@@ -237,6 +281,12 @@ if [ "$FINISH" = 0 ]; then
     [ -n "$SUBNET" ] ||
       fail "the subnet of the network kenweave_default could not be read. Look at the output of: docker network inspect kenweave_default"
     printf '\n# The subnet of the network of the install, fixed by the Compose file of the install.\nKENWEAVE_SUBNET=%s\n' "$SUBNET" >> "$DIR/.env"
+    if [ -n "$BOTS_VALUE" ]; then
+      printf '\n# The bots of the run. A --finish without --bots reads the value.\nKENWEAVE_BOTS=%s\n' "$BOTS_VALUE" >> "$DIR/.env"
+    fi
+    if [ -n "$OWNER_VALUE" ]; then
+      printf '\n# The name of the web app key. A --finish without --owner-name reads the value.\nKENWEAVE_OWNER_NAME=%s\n' "$OWNER_VALUE" >> "$DIR/.env"
+    fi
     printf '\nnetworks:\n  default:\n    name: kenweave_default\n    ipam:\n      config:\n        - subnet: %s\n' "$SUBNET" >> "$DIR/docker-compose.yaml"
     echo
     echo "The settings files are written. The Postgres of this machine is not touched:"
@@ -247,9 +297,8 @@ if [ "$FINISH" = 0 ]; then
     echo "1. Make the role and the database, with psql as the user postgres. The"
     echo "   role has no password yet; the block of the step 2 sets it:"
     echo
-    echo "     sudo -u postgres psql -p <port>"
-    echo "     CREATE ROLE kenweave LOGIN;"
-    echo "     CREATE DATABASE kenweave OWNER kenweave;"
+    echo "     sudo -u postgres psql -p <port> -c 'CREATE ROLE kenweave LOGIN;'"
+    echo "     sudo -u postgres psql -p <port> -c 'CREATE DATABASE kenweave OWNER kenweave;'"
     echo
     echo "   <port> is the port of the cluster of 18 in pg_lsclusters (5432 for"
     echo "   the default cluster)."
@@ -327,6 +376,21 @@ fi
 # In the --finish mode the phase 2 gets --force: a rerun after a partial run
 # finds the rows of the first run. The --force makes no new row that exists,
 # and never deletes or changes data.
+# A --no-db run keeps the bots in .env (the line KENWEAVE_BOTS). This run without
+# --bots on the command line reads the value back. An explicit --bots wins.
+if [ -z "$BOTS_VALUE" ]; then
+  bots_from_env=$(grep -m1 '^KENWEAVE_BOTS=' "$DIR/.env" 2>/dev/null | cut -d= -f2- || true)
+  if [ -n "$bots_from_env" ]; then
+    INIT_ARGS+=("--bots" "$bots_from_env")
+  fi
+fi
+# The same for the name of the web app key (the line KENWEAVE_OWNER_NAME).
+if [ -z "$OWNER_VALUE" ]; then
+  owner_from_env=$(grep -m1 '^KENWEAVE_OWNER_NAME=' "$DIR/.env" 2>/dev/null | cut -d= -f2- || true)
+  if [ -n "$owner_from_env" ]; then
+    INIT_ARGS+=("--owner-name" "$owner_from_env")
+  fi
+fi
 finish_args=()
 [ "$FINISH" = 1 ] && finish_args+=(--force)
 "${COMPOSE_CMD[@]}" -p kenweave -f "$COMPOSE_IN" run --quiet-pull --no-deps --rm \
