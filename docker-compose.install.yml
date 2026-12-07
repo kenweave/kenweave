@@ -55,7 +55,7 @@ services:
       retries: 30
 
   store:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0-rc1@sha256:e484cf60519c3f9c88b095236e898b4f05a94af06a5a91ed817a54506ee3208c}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0-rc2}
     depends_on:
       db:
         condition: service_healthy
@@ -79,7 +79,7 @@ services:
 
   # The web app. It has no login. It listens on the host loopback address only.
   ui:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0-rc1@sha256:e484cf60519c3f9c88b095236e898b4f05a94af06a5a91ed817a54506ee3208c}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0-rc2}
     command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
     depends_on:
       db:
@@ -96,6 +96,13 @@ services:
       KENWEAVE_DB_HOST: ${KENWEAVE_DB_HOST:-db}
       KENWEAVE_DB_PORT: ${KENWEAVE_DB_PORT:-5432}
       KENWEAVE_DB_NAME: ${KENWEAVE_DB_NAME:-kenweave}
+      # The hosts the web app accepts, for a tunnel to another local port (the
+      # step 9 of the guide). Compose reads the value from the .env of the
+      # install folder. An empty value gives the default hosts.
+      KENWEAVE_UI_ALLOWED_HOSTS: ${KENWEAVE_UI_ALLOWED_HOSTS:-}
+      # Off by default: the web app has no login, so a write page is the key itself.
+      # The value 1 turns the writes on; an empty value keeps them off.
+      KENWEAVE_UI_ADMIN_WRITES: ${KENWEAVE_UI_ADMIN_WRITES:-}
     ports:
       - "127.0.0.1:8090:8090"
 

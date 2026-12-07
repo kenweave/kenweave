@@ -46,11 +46,13 @@ from ..keys import (
     add_key,
     add_label,
     audit_write,
+    clear_default_label,
     disable_key,
     enable_key,
     grant_labels,
     list_keys,
     revoke_labels,
+    set_default_label,
     set_key_kind,
     set_key_person,
     set_key_requester_key,
@@ -1743,6 +1745,38 @@ class WebApp:
 
         return await self.run(request, work)
 
+    async def key_default_label(self, request: Request) -> Response:
+        name = request.path_params["name"]
+        form = request.state.form
+        label = str(form.get("label") or "").strip()
+
+        def work(conn, scope):
+            self._write_gate(scope)
+            try:
+                with conn.transaction():
+                    if label:
+                        set_default_label(conn, name, label)
+                        new_value = label
+                    else:
+                        clear_default_label(conn, name)
+                        new_value = None
+                    row = next(k for k in list_keys(conn) if k["name"] == name)
+                    audit_write(
+                        conn,
+                        scope.key_id,
+                        "set_key_default_label",
+                        "update",
+                        "key",
+                        row["id"],
+                        new={"name": name, "default_label": new_value},
+                    )
+            except StoreError as exc:
+                return self._key_form_error(request, conn, scope, name, exc)
+            done = "default_label_set" if label else "default_label_cleared"
+            return RedirectResponse(f"/keys/{name}?done={done}", status_code=303)
+
+        return await self.run(request, work)
+
     async def _key_set_active(self, request: Request, active: bool) -> Response:
         name = request.path_params["name"]
 
@@ -2405,6 +2439,7 @@ def build_ui_app(
         Route("/admin/keys", post(web.key_save), methods=["POST"]),
         Route("/admin/keys/{name}/grant", post(web.key_grant), methods=["POST"]),
         Route("/admin/keys/{name}/revoke", post(web.key_revoke), methods=["POST"]),
+        Route("/admin/keys/{name}/default", post(web.key_default_label), methods=["POST"]),
         Route("/admin/keys/{name}/enable", post(web.key_enable), methods=["POST"]),
         Route("/admin/keys/{name}/disable", post(web.key_disable), methods=["POST"]),
         Route("/admin/keys/{name}/role", post(web.key_role), methods=["POST"]),

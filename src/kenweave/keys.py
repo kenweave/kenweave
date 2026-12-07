@@ -325,11 +325,44 @@ def enable_key(conn: psycopg.Connection, name: str) -> None:
     conn.execute("UPDATE keys SET active = true WHERE name = %s", (name,))
 
 
+def set_default_label(conn: psycopg.Connection, name: str, label_name: str) -> None:
+    """Change the default label of a key. The key must hold the label."""
+    key = conn.execute("SELECT id FROM keys WHERE name = %s", (name,)).fetchone()
+    if key is None:
+        raise invalid(f"No key named '{name}'.")
+    label_id = _label_id(conn, label_name)
+    if label_id is None:
+        raise invalid(f"The label '{label_name}' does not exist. Make it with `labels add`.")
+    row = conn.execute(
+        "SELECT 1 FROM key_labels WHERE key_id = %s AND label_id = %s", (key["id"], label_id)
+    ).fetchone()
+    if row is None:
+        raise invalid(
+            f"The key '{name}' does not hold the label '{label_name}'. Grant the label to "
+            "the key first, and set it as the default label again."
+        )
+    conn.execute("UPDATE keys SET default_label_id = %s WHERE id = %s", (label_id, key["id"]))
+
+
+def clear_default_label(conn: psycopg.Connection, name: str) -> None:
+    """Clear the default label of a key. Only a key that reads may hold no default label."""
+    row = conn.execute("SELECT id, access FROM keys WHERE name = %s", (name,)).fetchone()
+    if row is None:
+        raise invalid(f"No key named '{name}'.")
+    if row["access"] == "write":
+        raise invalid(
+            f"A key that writes needs a default label. Set the default label of the key "
+            f"'{name}' to one of its labels, or change the access of the key to read."
+        )
+    conn.execute("UPDATE keys SET default_label_id = NULL WHERE id = %s", (row["id"],))
+
+
 def revoke_labels(conn: psycopg.Connection, name: str, labels: list[str]) -> None:
     """Remove labels from a key. The store refuses the call when the key would hold none left.
 
     The store also refuses the default label of a key, because a write key needs it for the new
-    entities it makes.
+    entities it makes. The error names the fix: change the default label first, with the
+    command `kenweave keys default` or the control on the key page of the web app.
     """
     key = conn.execute("SELECT id, default_label_id FROM keys WHERE name = %s", (name,)).fetchone()
     if key is None:
@@ -341,7 +374,9 @@ def revoke_labels(conn: psycopg.Connection, name: str, labels: list[str]) -> Non
             if label_id == str(default_id):
                 raise invalid(
                     f"The label '{label_name}' is the default label of the key '{name}'. "
-                    "Grant one more label and change the default, or disable the key."
+                    f"Change the default label first, with the command "
+                    f"'kenweave keys default --name {name} --label <label>' or the control on "
+                    "the key page of the web app, and revoke the label again."
                 )
     wanted = set(resolved.values())
     current = {

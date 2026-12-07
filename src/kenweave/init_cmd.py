@@ -8,9 +8,10 @@ It works in the order of install.sh:
   mode 600 (the database password and, after phase 2, the key of the web app). It
   needs no database.
 - Phase 2 runs after the database answers: it connects with the parts of the
-  connection (never a URL), runs the migrations, makes the first key (the role `admin`,
-  the kind `person`, for the web app) and one agent key for the first bot, with the
-  label of the user's choice. It writes `keys.txt` with the mode 600 and puts the web
+  connection (never a URL), runs the migrations, makes the key of the web app
+  (the role `admin`, the kind `person`) and an agent key for each bot of
+  `--bots` (the default both: family and network), with the label of the bot
+  (family, work). It writes `keys.txt` with the mode 600 and puts the web
   app key into `.env.secrets`.
 
 It prints the path of `keys.txt`, never a key value, and no key value goes to the log.
@@ -50,8 +51,12 @@ NO_DB_HOST = "host.docker.internal"
 # The default choices. Without an option the command asks; with --yes it takes the
 # defaults and asks nothing.
 DEFAULT_OWNER = "owner"
-DEFAULT_BOT = "first-bot"
-DEFAULT_LABEL = "family"
+# The two use cases of the store, with a different audience: the family bot and the
+# network bot. Each bot key holds exactly one label. The label of the network bot
+# is work, as the network plan names it.
+BOTS = ("family", "network")
+BOT_LABEL = {"family": "family", "network": "work"}
+BOT_KEY = {"family": "family-bot", "network": "network-bot"}
 
 # The minimum version of Postgres of the store. The migrations use the function
 # uuidv7(), which Postgres holds since 18. A server without it fails in the middle
@@ -93,6 +98,33 @@ def _choice(value: str | None, default: str, question: str, yes: bool) -> str:
         return default
     answer = input(f"{question} [{default}]: ").strip()
     return answer or default
+
+
+def parse_bots(text: str) -> list[str]:
+    """The bots of the install from one value: a comma list of family and network,
+    or both for the two. An empty value gives both, as the default of the prompt."""
+    parts = {part.strip().lower() for part in text.split(",") if part.strip()}
+    if not parts or parts == {"both"}:
+        return list(BOTS)
+    unknown = parts - set(BOTS)
+    if unknown:
+        raise StoreError(
+            "invalid_input",
+            "The value of the bots must be a comma list of family and network, or both. "
+            f"The unknown value: {', '.join(sorted(unknown))}.",
+        )
+    return [bot for bot in BOTS if bot in parts]
+
+
+def _bots_choice(args) -> list[str]:
+    """The bots of the install. The option --bots wins; without it, --yes and a
+    non-terminal take both, and the command asks for the rest."""
+    if args.bots:
+        return parse_bots(args.bots)
+    if args.yes or sys.stdin is None or not sys.stdin.isatty():
+        return list(BOTS)
+    answer = input("Which bots: family, network or both? [both]: ").strip()
+    return parse_bots(answer)
 
 
 def _write_600(path: Path, text: str) -> None:
@@ -215,33 +247,43 @@ def _write_no_db_files(folder: Path, env_path: Path, secrets_path: Path) -> int:
 
 
 def _make_first_keys(
-    conn: psycopg.Connection, owner: str, bot: str, label: str
+    conn: psycopg.Connection, owner: str, bots: list[str]
 ) -> tuple[dict[str, str], list[str]]:
-    """The label of the first bot and the two first keys. A row that already exists is
-    unchanged, so a run with --force may make new keys and never deletes or changes data.
-    Return the keys that this run made, and the notes for the output."""
+    """The label and the key of each bot, and the key of the web app. The web app
+    gets every label that init made, and its default label is family when family is
+    in the bots, else work. A row that already exists is unchanged, so a run with
+    --force may make new keys and never deletes or changes data. Return the keys
+    that this run made, and the notes for the output."""
     created: dict[str, str] = {}
     notes: list[str] = []
-    if keys._label_id(conn, label) is None:
-        keys.add_label(conn, label)
-        notes.append(f"Label '{label}' made.")
-    else:
-        notes.append(f"Label '{label}' exists. It is unchanged.")
+    labels: list[str] = []
+    for bot in bots:
+        label = BOT_LABEL[bot]
+        if keys._label_id(conn, label) is None:
+            keys.add_label(conn, label)
+            notes.append(f"Label '{label}' made.")
+        else:
+            notes.append(f"Label '{label}' exists. It is unchanged.")
+        labels.append(label)
     if conn.execute("SELECT 1 FROM keys WHERE name = %s", (owner,)).fetchone():
         notes.append(f"Key '{owner}' exists. It is unchanged; its value is not shown.")
     else:
-        # The key of the web app: the role admin, the kind person, write access to all
-        # labels, and the default label for the new records.
+        # The key of the web app: the role admin, the kind person, write access to
+        # the labels the install made, and the default label for the new records.
         created[owner] = keys.add_key(
-            conn, owner, "write", ["all"], ["all"], label, "admin", "person"
+            conn, owner, "write", labels, ["all"], labels[0], "admin", "person"
         )
         notes.append(f"Key '{owner}' made: the key of the web app.")
-    if conn.execute("SELECT 1 FROM keys WHERE name = %s", (bot,)).fetchone():
-        notes.append(f"Key '{bot}' exists. It is unchanged; its value is not shown.")
-    else:
-        # The key of the first bot: the kind agent, write access to the label.
-        created[bot] = keys.add_key(conn, bot, "write", [label], ["all"], label, "member", "agent")
-        notes.append(f"Key '{bot}' made: the key of the first bot.")
+    for bot in bots:
+        name, label = BOT_KEY[bot], BOT_LABEL[bot]
+        if conn.execute("SELECT 1 FROM keys WHERE name = %s", (name,)).fetchone():
+            notes.append(f"Key '{name}' exists. It is unchanged; its value is not shown.")
+        else:
+            # The key of the bot: the kind agent, write access to the label of the bot.
+            created[name] = keys.add_key(
+                conn, name, "write", [label], ["all"], label, "member", "agent"
+            )
+            notes.append(f"Key '{name}' made: the key of the {bot} bot.")
     return created, notes
 
 
@@ -396,8 +438,11 @@ def phase_two(args) -> int:
     conninfo = parts_to_conninfo(parts)
 
     owner = _choice(args.owner_name, DEFAULT_OWNER, "Name of the key for the web app", args.yes)
-    bot = _choice(args.bot_name, DEFAULT_BOT, "Name of the key for the first bot", args.yes)
-    label = _choice(args.first_label, DEFAULT_LABEL, "The label of the first bot", args.yes)
+    try:
+        bots = _bots_choice(args)
+    except StoreError as exc:
+        fail(exc.message)
+        return 1
 
     created: dict[str, str] = {}
     notes: list[str] = []
@@ -418,7 +463,7 @@ def phase_two(args) -> int:
                     "deletes or changes data."
                 )
                 return 1
-            created, notes = _make_first_keys(conn, owner, bot, label)
+            created, notes = _make_first_keys(conn, owner, bots)
     except StoreError as exc:
         fail(exc.message)
         return 1
