@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ v.name or 'New project' }}{% endblock %}
+{% block content %}
+<h1 dir="auto">{{ v.name or 'New project' }}</h1>
+<form method="post" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="name">Name</label>
+  <input class="input" id="name" name="name" value="{{ v.name }}" required dir="auto">
+  <label for="description">Goal</label>
+  <textarea class="textarea" id="description" name="description" rows="3">{{ v.description }}</textarea>
+  <label for="status">Status</label>
+  <select class="select" id="status" name="status">
+    {% for st in statuses %}<option value="{{ st }}" {{ 'selected' if v.status == st }}>{{ st }}</option>{% endfor %}
+  </select>
+  {% if 'properties' in scope.fields %}
+  <fieldset class="fieldset"><legend>Links</legend>
+    <p class="muted small">A link is a page on a site, for example the website of the project.</p>
+    {% set rows = v.links + [{}] * blank_links %}
+    {% for lk in rows %}
+    <div class="row">
+      <input name="link_site_{{ loop.index0 }}" value="{{ lk.site or '' }}" placeholder="Site, for example website" class="input narrow" dir="auto">
+      <input class="input" name="link_url_{{ loop.index0 }}" value="{{ lk.url or '' }}" placeholder="https://...">
+    </div>
+    {% endfor %}
+    <p class="muted small">Save the project to get more empty rows.</p>
+  </fieldset>
+  {% endif %}
+  <button class="btn btn-primary">{{ 'Save' if v.id else 'Create the project' }}</button>
+</form>
+{% endblock %}

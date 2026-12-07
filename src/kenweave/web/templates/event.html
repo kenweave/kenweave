@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ event.name }}{% endblock %}
+{% block content %}
+<h1 dir="auto">{{ event.name }}</h1>
+<dl class="dl">
+  <dt>Date</dt><dd>{{ event.date or '-' }}{% if event.end_date %} until {{ event.end_date }}{% endif %}</dd>
+  {% if event.description %}<dt>Description</dt><dd dir="auto">{{ event.description }}</dd>{% endif %}
+  {% if 'place' in event %}
+  <dt>Place</dt>
+  <dd>{% if event.place %}<a href="/households/{{ event.place.id }}" dir="auto">{{ event.place.name }}</a>{% else %}-{% endif %}</dd>
+  {% endif %}
+</dl>
+{% if 'people' in event %}
+<h2>People</h2>
+<ul>
+  {% for p in event.people %}<li><a href="/people/{{ p.id }}" dir="auto">{{ p.name or p.description }}</a></li>
+  {% else %}<li class="muted">No people.</li>{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

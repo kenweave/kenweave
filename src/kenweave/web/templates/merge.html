@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Merge two records{% endblock %}
+{% block content %}
+<h1>Merge two records</h1>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<form method="get">
+  <div class="row">
+    <select class="select" name="keep" aria-label="The record that stays"><option value="">The record that stays</option>
+      {% for o in people %}<option value="{{ o.id }}" {{ 'selected' if o.id == keep }} dir="auto">{{ o.name or o.description }}</option>{% endfor %}</select>
+    <select class="select" name="merge" aria-label="The record that is merged"><option value="">The record that is merged</option>
+      {% for o in people %}<option value="{{ o.id }}" {{ 'selected' if o.id == merge }} dir="auto">{{ o.name or o.description }}</option>{% endfor %}</select>
+  </div>
+  <button class="btn btn-primary">Show the two records</button>
+</form>
+{% if both %}
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="keep_id" value="{{ keep }}">
+  <input type="hidden" name="merge_id" value="{{ merge }}">
+  {% if conflicts %}
+  <h2>The fields that disagree</h2>
+  <table class="table table-compact">
+    {% for c in conflicts %}
+    <tr><td>{{ c.field }}{% if c.predicate %} <span class="muted small">{{ c.predicate }} to <span dir="auto">{{ c.other.name or c.other.description }}</span>, {{ c.relation_field }}</span>{% endif %}</td>
+        <td dir="auto">{{ c.keep or '-' }}</td><td dir="auto">{{ c.merge or '-' }}</td>
+        <td><label><input type="radio" name="resolve_{{ c.field }}" value="keep"> the record that stays</label>
+            <label><input type="radio" name="resolve_{{ c.field }}" value="merge"> the record that is merged</label></td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted small">Choose one value for each field. The name that loses becomes a nickname of the record that stays.</p>
+  {% else %}
+  <p>No field disagrees. The merge fills the empty fields and moves the relations, names, channels and notes of the record that is merged.</p>
+  {% endif %}
+  <p><button class="btn btn-primary">Merge the two records</button> <a href="/merge">Cancel</a></p>
+</form>
+{% endif %}
+{% endblock %}

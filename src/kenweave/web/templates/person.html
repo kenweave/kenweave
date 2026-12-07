@@ -1,0 +1,248 @@
+{% extends "base.html" %}
+{% set p = data.person %}
+{% block title %}{{ p.name or p.description or 'Person' }}{% endblock %}
+{% macro source_mark(m) -%}<span class="muted small" title="Source of the value">{{ m.kind }}{% if m.proposed %}, proposed{% endif %}</span>{%- endmacro %}
+{% block content %}
+{% if prev or next %}<p class="small">
+  {% if prev %}<a href="/people/{{ prev.id }}" rel="prev" dir="auto">← {{ prev.name or prev.description }}</a>{% endif %}
+  {% if prev and next %} · {% endif %}
+  {% if next %}<a href="/people/{{ next.id }}" rel="next" dir="auto">{{ next.name or next.description }} →</a>{% endif %}
+</p>{% endif %}
+<h1 dir="auto">{{ p.name or '(no name)' }}</h1>
+{% if p.description %}<p class="muted" dir="auto">{{ p.description }}</p>{% endif %}
+{% if scope.can_write %}<p><a href="/people/{{ p.id }}/edit">Edit this person</a> · <a href="/merge?keep={{ p.id }}">Merge this person with…</a></p>{% endif %}
+{% if scope.role == 'admin' and admin_writes %}{# The rights of a person, GDPR plan part 7. The default (decision 2) stands first. #}
+{% if default_rights == 'forget' and not p.forgotten %}
+<p><a href="/people/{{ p.id }}/forget">Forget this person…</a> ·
+<a href="/people/{{ p.id }}/delete">Delete this person…</a> ·
+<a href="/people/{{ p.id }}/export">Export for an access request</a></p>
+{% else %}
+<p><a href="/people/{{ p.id }}/delete">Delete this person…</a>{% if not p.forgotten %} ·
+<a href="/people/{{ p.id }}/forget">Forget this person…</a>{% endif %} ·
+<a href="/people/{{ p.id }}/export">Export for an access request</a></p>
+{% endif %}
+{% endif %}
+
+<dl class="dl">
+  {% if 'gender' in p %}<dt>Gender</dt><dd>{{ p.gender or '-' }}</dd>{% endif %}
+  {% if 'birthday' in p %}
+  <dt>Birthday</dt>
+  <dd>{% if p.birthday %}{{ p.birthday }}{% if p.birthday.startswith('--') %} <span class="muted small">(no year)</span>{% endif %}{% else %}-{% endif %}</dd>
+  {% if p.died %}<dt>Passed away</dt><dd>{{ p.died }}</dd>{% endif %}
+  {% endif %}
+  <dt>Labels</dt><dd>{% for l in labels %}{{ l.name }}{{ ', ' if not loop.last }}{% else %}-{% endfor %}</dd>
+  {% if 'properties' in p %}<dt>Last contact</dt><dd>{{ p.properties.last_contact or '-' }}</dd>{% endif %}
+</dl>
+
+<section class="card">
+<h2>Names</h2>
+<table class="table table-compact">
+  {% for a in p.aliases %}
+  <tr><td dir="auto">{{ a.name }}</td><td class="muted">{{ a.kind }}{% if a.language %}, <span title="{{ a.language }}">{{ language_names.get(a.language, a.language) }}</span>{% endif %}</td>
+      <td class="muted">{% if a.used_by %}used by {% for u in a.used_by %}<a href="/people/{{ u.id }}" dir="auto">{{ u.name or u.description }}</a>{{ ', ' if not loop.last }}{% endfor %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No nicknames or aliases.</td></tr>{% endfor %}
+</table>
+
+</section>
+{% if data.channels is defined %}
+<section class="card">
+<h2>Channels</h2>
+<table class="table table-compact">
+  {% for c in data.channels %}
+  <tr><td>{{ c.kind }}</td><td>{{ c.value }}{% set m = source_marks.get('channels|' ~ c.value) %}{% if m %} {{ source_mark(m) }}{% endif %}</td><td class="muted">{{ 'preferred' if c.preferred }}</td></tr>
+  {% else %}<tr><td class="muted">No channels.</td></tr>{% endfor %}
+</table>
+</section>
+{% endif %}
+
+{% if 'properties' in p %}
+<section class="card">
+<h2>Profiles</h2>
+<table class="table table-compact">
+  {% for pr in p.properties.profiles or [] %}
+  <tr><td>{{ pr.site }}</td><td><a href="{{ pr.url }}" dir="auto">{{ pr.url }}</a>{% set m = source_marks.get('profiles|' ~ pr.url) %}{% if m %} {{ source_mark(m) }}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No profiles.</td></tr>{% endfor %}
+</table>
+
+<section class="card">
+</section>
+<h2>Networking</h2>
+<table class="table table-compact">
+  <tr><td>Interests</td><td dir="auto">{% if p.properties.interests %}{% for x in p.properties.interests %}{{ x }}{{ ', ' if not loop.last }}{% set m = source_marks.get('interests|' ~ x) %}{% if m %} {{ source_mark(m) }}{% endif %}{% endfor %}{% else %}<span class="muted">No interests.</span>{% endif %}</td></tr>
+  <tr><td>Likes</td><td dir="auto">{% if p.properties.likes %}{% for x in p.properties.likes %}{{ x }}{{ ', ' if not loop.last }}{% set m = source_marks.get('likes|' ~ x) %}{% if m %} {{ source_mark(m) }}{% endif %}{% endfor %}{% else %}<span class="muted">No likes.</span>{% endif %}</td></tr>
+  <tr><td>Dislikes</td><td dir="auto">{% if p.properties.dislikes %}{% for x in p.properties.dislikes %}{{ x }}{{ ', ' if not loop.last }}{% set m = source_marks.get('dislikes|' ~ x) %}{% if m %} {{ source_mark(m) }}{% endif %}{% endfor %}{% else %}<span class="muted">No dislikes.</span>{% endif %}</td></tr>
+  <tr><td>Enrichment</td><td dir="auto">
+    {% if p.properties.enrichment %}{{ p.properties.enrichment.status }}{% set m = source_marks.get('enrichment|') %}{% if m %} {{ source_mark(m) }}{% endif %} <span class="muted small">{{ p.properties.enrichment.checked_at }}</span>{% for u in p.properties.enrichment.sources %}<br><a href="{{ u }}">{{ u }}</a>{% endfor %}
+    {% else %}<span class="muted">No search.</span>{% endif %}
+  </td></tr>
+</table>
+</section>
+{% endif %}
+
+{% if data.notes is defined %}
+<section class="card">
+<h2>Notes</h2>
+<table class="table table-compact">
+  {% for n in data.notes %}
+  <tr><td class="muted small nowrap">{{ n.date }}</td>
+      <td dir="auto">{{ n.text }}{% set m = note_marks.get(n.id) %}{% if m %} {{ source_mark(m) }}{% endif %}
+        {% set aud = audiences.get(n.id, []) %}{% if aud %}<div class="muted small">Audience: {% for l in all_labels if l.id in aud %}{{ l.name }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+        {% if n.source %}<div class="muted small">from {% if n.source.type == 'person' %}<a href="/people/{{ n.source.id }}" dir="auto">{{ n.source.name or n.source.description }}</a>{% else %}{{ n.source.name or n.source.description }}{% endif %}</div>{% endif %}
+      </td>
+      <td>{% if scope.can_write %}{# A delete is permanent, so a first click only opens the button. #}<details class="inline"><summary class="quiet">Delete…</summary>
+        <form method="post" action="/notes/{{ n.id }}/delete" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/people/{{ p.id }}">
+        <button class="btn btn-danger">Delete this note</button></form></details>
+        {% if all_labels %}{# The audience is the label of the note. The select holds the labels the key holds. #}
+        <form method="post" action="/notes/{{ n.id }}/audience" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/people/{{ p.id }}">
+          <select class="select" name="label_id" aria-label="Audience of the note">{% for l in all_labels %}<option value="{{ l.id }}"{% if l.id in aud %} selected{% endif %}>{{ l.name }}</option>{% endfor %}</select>
+          <button class="btn btn-secondary">Set the audience</button></form>{% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No notes.</td></tr>{% endfor %}
+</table>
+{% if scope.can_write and 'notes' in scope.fields %}
+<form method="post" action="/people/{{ p.id }}/notes" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="row">
+    <input class="input" name="text" required placeholder="Text of the note">
+    <label>Date <input class="input" type="date" name="date"></label>
+    <select class="select" name="audience" aria-label="Audience of the note"><option value="">Default</option>
+      {% for l in all_labels %}<option value="{{ l.name }}">{{ l.name }}</option>{% endfor %}</select>
+  </div>
+  <button class="btn btn-primary">Add the note</button>
+</form>
+{% endif %}
+</section>
+{% endif %}
+
+{% if data.households is defined %}
+<section class="card">
+<h2>Household</h2>
+{% for h in data.households %}
+<div class="card">
+  <a href="/households/{{ h.place.id }}" dir="auto">{{ h.place.name }}</a>
+  {% if h.address %}<div class="small" dir="auto">{{ h.address.street }}{% if h.address.unit %} (unit {{ h.address.unit }}){% endif %}{% if h.address.postal_code %}, {{ h.address.postal_code }}{% endif %}{% if h.address.city %} {{ h.address.city }}{% endif %}{% if h.address.country %}, {{ h.address.country_name or h.address.country }}{% endif %}</div>{% endif %}
+  <div class="muted small">{% if h.start_date %}from {{ h.start_date }}{% endif %} {% if h.end_date %}until {{ h.end_date }}{% elif scope.can_write %}(current){% endif %}</div>
+  {% if scope.can_write and not h.end_date %}
+  <details class="inline"><summary class="quiet">End…</summary>
+  <form method="post" action="/relations/{{ h.link_id }}/end" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/people/{{ p.id }}">
+    <input class="input" type="date" name="end_date" aria-label="End date"> <button class="btn btn-secondary">Save</button>
+  </form></details>{% endif %}
+</div>
+{% else %}<p class="muted">No household.</p>{% endfor %}
+{% if scope.can_write and 'relations' in scope.fields %}
+<form method="post" action="/members" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="person_id" value="{{ p.id }}">
+  <input type="hidden" name="next" value="/people/{{ p.id }}">
+  <strong>Add to a household</strong>
+  <div class="row">
+    <select class="select" name="place_id" required><option value="">Choose a household</option>
+      {% for h in households %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select>
+    <label>Start <input class="input" type="date" name="start_date"></label>
+    <label>End <input class="input" type="date" name="end_date"></label>
+  </div>
+  <button class="btn btn-primary">Add to the household</button>
+  <a href="/households/new">Make a new household</a>
+</form>
+{% endif %}
+</section>
+{% endif %}
+
+{% if data.relations is defined %}
+<section class="card">
+<h2>Relations</h2>
+<table class="table table-compact">
+  {% for r in data.relations %}
+  {% set word = rel_label(r) %}
+  <tr><td>{{ word }}{% if word in words_of %} of{% endif %}</td>
+      <td dir="auto"><a href="/{{ 'households' if r.other.type == 'place' else ('projects' if r.other.type == 'project' else ('events' if r.other.type == 'event' else 'people')) }}/{{ r.other.id }}">{{ r.other.name or r.other.description }}</a>
+        {% if kinds.get(r.other.id) %}<span class="pill">{{ kinds[r.other.id] }}</span>{% endif %}</td>
+      <td class="muted small">{{ r.qualifier or '' }}{% if r.role %} <span dir="auto">{{ r.role }}</span>{% endif %}
+        {% if r.start_date %}from {{ r.start_date }}{% endif %} {% if r.end_date %}until {{ r.end_date }}{% endif %}
+        {% if r.predicate == 'member_of' %}{% set m = source_marks.get('member_of|') %}{% if m %} {{ source_mark(m) }}{% endif %}{% endif %}</td>
+      <td>{% if scope.can_write %}
+        <a href="/relations/{{ r.link_id }}/edit?next=/people/{{ p.id }}">Edit</a>
+        <details class="inline"><summary class="quiet">Delete…</summary>
+        <form method="post" action="/relations/{{ r.link_id }}/delete" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/people/{{ p.id }}">
+          <button class="btn btn-danger">Delete this relation</button></form></details>
+        {% if not r.end_date %}
+        <details class="inline"><summary class="quiet">End…</summary>
+        <form method="post" action="/relations/{{ r.link_id }}/end" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/people/{{ p.id }}">
+          <input class="input" type="date" name="end_date" aria-label="End date"> <button class="btn btn-secondary">Save</button></form></details>{% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No relations.</td></tr>{% endfor %}
+</table>
+
+</section>
+{% if derived %}
+<section class="card">
+<h2>Derived relations</h2>
+<dl class="dl">{% for d in derived %}<dt>{{ d.title }}</dt>
+  <dd>{% for x in d.results %}<a href="/people/{{ x.person.id }}" dir="auto">{{ x.person.name or x.person.description }}</a> <span class="muted small">({{ x.label }})</span>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endfor %}</dl>
+</section>
+{% endif %}
+
+{# Each form follows the section that it adds to, as for the notes and the household. #}
+{% if scope.can_write %}
+<section class="card">
+<h2>Add a relation</h2>
+<form method="post" action="/relations" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="person_id" value="{{ p.id }}">
+  <div class="row">
+    <span class="narrow">This person is</span>
+    <select class="select" name="predicate">{% for value, text in predicates %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select>
+    <select class="select" name="other_id" required><option value="">Choose a person</option>
+      {% for o in people if o.id != p.id %}<option value="{{ o.id }}">{{ o.name or o.description }}</option>{% endfor %}</select>
+  </div>
+  <div class="row">
+    <label>Qualifier (for a parent) <select class="select" name="qualifier"><option value="">unknown</option>{% for q in qualifiers %}<option>{{ q }}</option>{% endfor %}</select></label>
+    <label>Start <input class="input" type="date" name="start_date"></label>
+    <label>End <input class="input" type="date" name="end_date"></label>
+  </div>
+  <button class="btn btn-primary">Add the relation</button>
+</form>
+
+</section>
+{% endif %}
+
+{% if events is defined %}
+<section class="card">
+<h2>Events</h2>
+<ul>
+  {% for e in events %}<li><a href="/events/{{ e.id }}" dir="auto">{{ e.name }}</a> <span class="muted small">{{ e.date or 'no date' }}</span></li>
+  {% else %}<li class="muted">No events.</li>{% endfor %}
+</ul>
+</section>
+{% endif %}
+
+{% if scope.can_write %}
+<section class="card">
+<h2>Add an event</h2>
+<form method="get" class="card">
+  <input class="input" type="search" name="near" value="{{ near_q or '' }}" placeholder="Search a person" aria-label="Search a person">
+  <button class="btn btn-primary">Search</button>
+  {% if near_q %}<a href="/people/{{ p.id }}">Show the near people</a>{% endif %}
+</form>
+<form method="post" action="/events" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="/people/{{ p.id }}">
+  <div class="row">
+    <input class="input" name="name" required placeholder="Name of the event">
+    <label>Date <input class="input" type="date" name="date"></label>
+    <select class="select" name="place" aria-label="Place"><option value="">No place</option>
+      {% for h in places %}<option value="{{ h.id }}">{{ h.name }}</option>{% endfor %}</select>
+  </div>
+  <fieldset class="fieldset"><legend>People</legend>
+    {% for o in near %}<label class="check"><input type="checkbox" name="people" value="{{ o.id }}"> {{ o.name or o.description }}</label>{% endfor %}
+    {% if not near %}<span class="muted small">No people found.</span>{% endif %}
+  </fieldset>
+  <button class="btn btn-primary">Add the event</button>
+</form>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

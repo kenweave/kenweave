@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Labels{% endblock %}
+{% block content %}
+<h1>Labels</h1>
+<p class="muted">The labels that the key of this page holds, with the count of its visible entities. A click on a label lists its entities.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<table class="table table-compact">
+  <tr><th>Label</th><th>Entities</th></tr>
+  {% for l in labels %}
+  <tr>
+    <td dir="auto"><a href="/labels/{{ l.id }}">{{ l.name }}</a></td>
+    <td>{{ l.n }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% if admin_writes %}
+<h2>Make a label</h2>
+<form method="post" action="/admin/labels">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="name">Name</label>
+  <input class="input" id="name" name="name" value="{{ name or '' }}">
+  <p><button class="btn btn-primary">Make the label</button></p>
+</form>
+{% endif %}
+{% endblock %}

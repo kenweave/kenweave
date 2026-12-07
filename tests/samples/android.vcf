@@ -1,0 +1,23 @@
+BEGIN:VCARD
+VERSION:4.0
+FN:Sofie Willems
+N:Willems;Sofie;;;
+BDAY:--0902
+TEL;TYPE="cell,voice";PREF=1:tel:+31-6-0000-0301
+TEL;TYPE=work:+31 20 000 0302
+EMAIL;TYPE=home:sofie@example.invalid
+ADR;TYPE=home:;;Havenkade 3;Zwolle;;8011 AA;Nederland
+KIND:individual
+UID:urn:uuid:7e1f3d52-0000-4000-8000-000000000301
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Voetbalclub Voorbeeld
+KIND:org
+END:VCARD
+BEGIN:VCARD
+VERSION:2.1
+N:Oud;Formaat;;;
+FN:Formaat Oud
+TEL;CELL:+31 6 0000 0401
+END:VCARD

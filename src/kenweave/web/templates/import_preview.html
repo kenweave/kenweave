@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Import preview{% endblock %}
+{% block content %}
+<h1>Preview: {{ rows|length }} {{ 'card' if rows|length == 1 else 'cards' }}</h1>
+<p>Choose what to do with each card. The store has written nothing yet. A card that may match a person in the store is on "skip" until you choose. "Add to" fills empty fields and adds missing nicknames and channels. It never changes or deletes a value.</p>
+<form method="post" action="/import/{{ token }}/confirm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <fieldset class="fieldset"><legend>Labels for new people and households</legend>
+    {% for l in all_labels %}
+    <label class="check"><input type="checkbox" name="labels" value="{{ l.id }}" {{ 'checked' if l.id == scope.default_label_id }}> {{ l.name }}</label>
+    {% endfor %}
+    {% set d = all_labels|selectattr('id', 'equalto', scope.default_label_id)|first %}
+    <p class="muted small">New people and households get the labels that you choose. If you choose none, they get the default label{% if d %} ({{ d.name }}){% endif %}.</p>
+  </fieldset>
+  {% for row in rows %}{% set c = row.card %}
+  <div class="card">
+    <strong dir="auto">{{ loop.index }}. {{ c.name or '(no name)' }}</strong>
+    {% if c.error %}
+      <p class="alert alert-error">Cannot import: {{ c.error }}</p>
+    {% else %}
+      <div class="small muted">
+        {% if c.birthday %}Birthday {{ c.birthday }}.{% elif c.birthday_no_year %}Birthday {{ c.birthday_no_year }} (no year).{% endif %}
+        {% if c.death_date %}Passed away {{ c.death_date }}.{% elif c.death_year %}Passed away {{ c.death_year }}.{% endif %}
+        {% if c.nicknames %}Nicknames: {{ c.nicknames|join(', ') }}.{% endif %}
+        {% for ch in c.channels %}{{ ch.kind }}: {{ ch.value }}{{ ' (preferred)' if ch.preferred }}{{ '; ' if not loop.last }}{% endfor %}
+        {% if c.profiles %}Profiles: {% for pr in c.profiles %}{{ pr.site }} <a href="{{ pr.url }}">{{ pr.url }}</a>{{ '; ' if not loop.last }}{% endfor %}{% endif %}
+      </div>
+      {% if c.address %}<div class="small muted">Address: {{ c.address.street }}{% if c.address.city %}, {{ c.address.city }}{% endif %}
+        {% if row.household %}- matches the household <a href="/households/{{ row.household.id }}" dir="auto">{{ row.household.name }}</a>{% else %}- the import makes a new household{% endif %}</div>
+        {% if row.country and not row.country.code %}<div class="small alert alert-error">Unknown country "{{ row.country.value }}". The address goes in without a country. Add it later on the household page.</div>{% endif %}{% endif %}
+      {% if row.company and row.company.status == 'ambiguous' %}<div class="small alert alert-error">Several places have the name "{{ row.company.name }}": {% for pl in row.company.places %}{{ pl.name }}{{ ', ' if not loop.last }}{% endfor %}. The import makes no company link.</div>
+      {% elif row.company %}<div class="small muted">Company: {{ row.company.name }}{% if row.company.role %} as {{ row.company.role }}{% endif %}
+        {% if row.company.status == 'new' %}- the import makes a new place{% else %}- matches the place <a href="/households/{{ row.company.place.id }}" dir="auto">{{ row.company.place.name }}</a>{% endif %}</div>{% endif %}
+      {% if c.ignored %}<div class="small muted">Not imported: {{ c.ignored|join(', ') }}.</div>{% endif %}
+      <div class="mt-sm">
+        <label class="opt"><input type="radio" name="action_{{ row.index }}" value="skip" {{ 'checked' if row.matches }}> Skip</label>
+        <label class="opt"><input type="radio" name="action_{{ row.index }}" value="create" {{ 'checked' if not row.matches }}> Make a new person</label>
+        {% for m in row.matches %}
+        <label class="opt"><input type="radio" name="action_{{ row.index }}" value="add:{{ m.person.id }}">
+          Add to <a href="/people/{{ m.person.id }}" dir="auto">{{ m.person.name or '(no name)' }}</a>
+          <span class="muted small">({{ m.reasons|join('; ') }})</span></label>
+        {% endfor %}
+        {% if c.address %}<label class="opt opt-sep"><input type="checkbox" name="address_{{ row.index }}" value="1" checked> Also import the address</label>{% endif %}
+        {% if row.company and row.company.status in ('new', 'existing') %}<label class="opt opt-sep"><input type="checkbox" name="company_{{ row.index }}" value="1" checked> Also import the company link</label>{% endif %}
+      </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <button class="btn btn-primary">Write the chosen cards</button> <a href="/import">Cancel</a>
+</form>
+{% endblock %}

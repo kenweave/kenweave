@@ -1,0 +1,17 @@
+# The test store for agents: the same services as docker-compose.yml, on other host ports.
+# Start it with scripts/test-store.sh, not directly. .mcp.json connects to it.
+# Other ports, so that it runs next to the Postgres of the tests (54329) and a local run.
+services:
+  db:
+    # No host port: only the server and the web app use this database.
+    ports: !reset []
+
+  server:
+    ports: !override
+      - "127.0.0.1:18000:8000"
+
+  ui:
+    environment:
+      KENWEAVE_UI_ALLOWED_HOSTS: 127.0.0.1:18090,localhost:18090
+    ports: !override
+      - "127.0.0.1:18090:8090"

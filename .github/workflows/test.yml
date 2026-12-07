@@ -1,0 +1,122 @@
+# CI of kenweave: the format check, the linter and the test suite against a real
+# Postgres 18 (the job test), and the audit of the pinned packages (the job audit).
+#
+# The jobs run on the GitHub-hosted runners (ubuntu-24.04), never on a self-hosted
+# runner. A public repo takes pull requests from anyone: a self-hosted runner would
+# run that code on the private server. Postgres is a service container, pinned by tag
+# and digest. A pull request may merge only when both jobs are green.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      # Postgres 18 as a service container, pinned by tag and digest (AGENTS.md,
+      # "Versions"). It holds no real data: the tests make and drop their own
+      # databases in it.
+      postgres:
+        image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+        env:
+          POSTGRES_USER: people
+          POSTGRES_PASSWORD: people-ci
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U people -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      # Pinned to the commit of the release, with the version in a comment.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # The runner holds the pg_dump of Postgres 16, and pg_dump refuses a server that
+      # is newer than itself. The test of the dump needs the client of the same major
+      # version as the service (18), so it comes from the PGDG apt repository. The
+      # key is checked by its fingerprint, and the package is pinned to one version.
+      - name: Install the client of Postgres 18
+        run: |
+          curl -fsSL -o pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          gpg --show-keys --with-colons pgdg.asc | grep -q '^fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:'
+          sudo install -D -m 0644 pgdg.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-18=18.7-1.pgdg24.04+5
+          pg_dump --version
+          psql --version
+
+      # One source for the test tools: requirements-dev.txt (exported, exact pins).
+      - name: Install the packages
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-cache-dir -r requirements-dev.txt
+          .venv/bin/pip install --no-cache-dir --no-deps .
+
+      - name: Check the format
+        run: .venv/bin/ruff format --check .
+
+      - name: Run the linter
+        run: .venv/bin/ruff check .
+
+      # The test Postgres is the service container. With four xdist workers each
+      # worker uses its own databases (the worker ID is in the name). The package is
+      # installed in the venv, so the migrations are pointed at by KENWEAVE_MIGRATIONS_DIR,
+      # as in the image.
+      - name: Run the tests
+        env:
+          KENWEAVE_TEST_DB_HOST: localhost
+          KENWEAVE_TEST_DB_PORT: "5432"
+          KENWEAVE_TEST_DB_USER: people
+          PGPASSWORD: people-ci
+          KENWEAVE_MIGRATIONS_DIR: ${{ github.workspace }}/migrations
+        run: .venv/bin/pytest -q -n 4
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # pip-audit gets its own venv. Its packages stay out of the venv of the store.
+      - name: Install pip-audit
+        run: |
+          python -m venv .audit-venv
+          .audit-venv/bin/pip install --no-cache-dir --no-deps -r requirements-audit.txt
+
+      # --no-deps: the files pin every package, so pip-audit checks exactly these
+      # versions and resolves nothing.
+      - name: Check the pinned packages
+        run: >-
+          .audit-venv/bin/pip-audit --no-deps --disable-pip --progress-spinner off
+          -r requirements.txt -r requirements-dev.txt -r requirements-audit.txt
