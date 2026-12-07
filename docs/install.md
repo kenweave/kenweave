@@ -34,11 +34,11 @@ Expected: no line that holds `:8000` or `:8090`.
 free -h
 ```
 Expected: the line `Mem:` holds about 0.6 GiB or more in the column `available`.
-- about 2 GiB of free disk space for the images, on the disk of Docker:
+- about 2 GiB of free disk space for the images:
 ```
-df -h /var/lib/docker
+df -h /var
 ```
-Expected: the line of the disk holds about 2 GiB or more in the column `Avail`.
+Expected: the line of the disk holds about 2 GiB or more in the column `Avail`. The images go to /var/lib/docker by default. The check reads /var, because /var/lib/docker does not exist before Docker is installed.
 - access to Docker Hub:
 ```
 curl -s -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/
@@ -84,7 +84,7 @@ Download `install.sh` from a release of the [kenweave repo](https://github.com/k
 
 ```
 cd ~
-KENWEAVE_TAG=v0.1.0
+KENWEAVE_TAG=v0.1.0-rc3
 curl -fsSL -o install.sh "https://raw.githubusercontent.com/kenweave/kenweave/$KENWEAVE_TAG/install.sh"
 ```
 
@@ -115,6 +115,8 @@ bash ~/install.sh --owner-name <name> --bots family,network
 ```
 
 The value of `--bots` is a comma list of `family` and `network`, or `both`. The default is both. Each bot gets a key: `family` makes the key `family-bot` with the label `family`, and `network` makes the key `network-bot` with the label `work`.
+
+Over SSH, apt and Docker can print the debconf warning `unable to initialize frontend`. The warning is harmless, and the run continues.
 
 Expected: the script ends with the next steps, and the exit code is 0.
 
@@ -182,6 +184,14 @@ The store answered the tool call with the key 'family-bot'.
 The store answered the tool call with the key 'network-bot'.
 All the keys of keys.txt work with the store.
 ```
+
+The command below lists the keys of the install, with the names, the roles, and the labels of each key:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm store kenweave keys list
+```
+
+Expected: one line per key, with the name, the role, and the labels of the key. The list shows no key value.
 
 When the check fails: a line with "the store refused the key" names a key that the store does not accept. Look at the logs of the store. A line with "the store did not answer" means that the store does not run. Do step 5, and run the check again.
 
@@ -251,11 +261,11 @@ A Postgres on a remote server is not supported by this option. For a Postgres on
 sudo pg_lsclusters
 ```
 
-Expected: one line per cluster, for example `18/main  5433  online  ...`. The major before the `/` holds the version of the server, and the third column holds the state `online`.
+Expected: one line per cluster, for example `18/main  5433  online  ...`. The major before the `/` holds the version of the server, and the third column holds the state `online`. When the check gives `command not found`, the machine has no Postgres packages of Debian or Ubuntu. Then install Postgres 18 with the block below, or use the normal install (the steps 1 to 9 above).
 - No superuser is needed. The role of the store makes the extensions `pg_trgm` and `unaccent` itself, because both are trusted since Postgres 13, and the role owns its database.
 - The names are fixed: the role `kenweave` and the database `kenweave`. The script writes them into the settings files.
 
-When the Postgres of this machine is older than 18, install Postgres 18. On Debian and Ubuntu, from the PGDG repository:
+When the Postgres of this machine is older than 18, or the check gave `command not found` (the machine has no Postgres packages of Debian or Ubuntu), install Postgres 18. On Debian and Ubuntu, from the PGDG repository:
 
 ```
 sudo apt-get update
@@ -274,20 +284,11 @@ When a Postgres already runs on the port 5432, a second cluster gets another por
 
 ### 1. Make the role and the database
 
-Make the role and the database. The role has no password yet; the block of the step 2 makes the password and sets it on the role.
-
-Start psql as the admin of your Postgres, with the user `postgres`. When your cluster is not on the port 5432, add the port to psql, for example `-p 5433`. The port is the one of the cluster of 18 in `pg_lsclusters`:
+Make the role and the database. The role has no password yet; the block of the step 2 makes the password and sets it on the role. Run the two commands below, one statement each (the `-c` form runs the statement and leaves, so no interactive psql is needed). Put the port of your cluster in place of `<port>`: the port of the cluster of 18 in `pg_lsclusters`, for example 5432.
 
 ```
-sudo -u postgres psql
-sudo -u postgres psql -p 5433
-```
-
-Then run this SQL:
-
-```
-CREATE ROLE kenweave LOGIN;
-CREATE DATABASE kenweave OWNER kenweave;
+sudo -u postgres psql -p <port> -c 'CREATE ROLE kenweave LOGIN;'
+sudo -u postgres psql -p <port> -c 'CREATE DATABASE kenweave OWNER kenweave;'
 ```
 
 Expected: no error, and the list of the databases (`sudo -u postgres psql -l`, with `-p <port>` when the cluster is not on 5432) holds the database `kenweave`.
@@ -295,8 +296,12 @@ Expected: no error, and the list of the databases (`sudo -u postgres psql -l`, w
 ### 2. Run the install without a db container
 
 ```
-bash ~/install.sh --no-db
+bash ~/install.sh --no-db --yes
 ```
+
+This run asks nothing. The questions for the name of the web app key and for the bots come in the `--finish` run of the step 4. Put `--owner-name` and `--bots` in this run or in the `--finish` run. This run keeps both values in `~/kenweave/.env` (the lines `KENWEAVE_OWNER_NAME` and `KENWEAVE_BOTS`), and `--finish` uses them. A value on the command line of `--finish` wins.
+
+Over SSH, apt and Docker can print the debconf warning `unable to initialize frontend`. The warning is harmless, and the run continues.
 
 Expected: the script writes the two settings files, makes the network `kenweave_default` of the install, and stops, with the next steps. It starts no container, and it makes no password.
 
@@ -328,19 +333,25 @@ The container of the store connects to your Postgres over the network of Docker.
 
 The two settings name two different networks, and that is correct. The address of `docker0` (for example `172.17.0.1`) goes into `listen_addresses` (the container reaches the machine over it, as `host.docker.internal`), and the subnet of `kenweave_default` (for example `172.18.0.0/16`) goes into `pg_hba.conf` (the address of the container that connects).
 
-- In `postgresql.conf`, `listen_addresses` must hold the interface of the Docker network, or `*`. The default `localhost` is not enough, because the container reaches the machine over the network. With `*`, Postgres also listens on the address of the LAN of the machine. The safer way is the address of the Docker bridge (for example `172.17.0.1`, the address of `docker0`), or a firewall rule that allows only the subnet of the network. On Debian and Ubuntu, put the setting in a file in `/etc/postgresql/<version>/main/conf.d/`, for example the line in `/etc/postgresql/18/main/conf.d/kenweave.conf`:
+- `listen_addresses` (in `postgresql.conf`) must hold the interface of the Docker network, or `*`. The default `localhost` is not enough, because the container reaches the machine over the network. With `*`, Postgres also listens on the address of the LAN of the machine. The safer way is the address of the Docker bridge (for example `172.17.0.1`, the address of `docker0`), or a firewall rule that allows only the subnet of the network. On Debian and Ubuntu, put the setting in a file in `/etc/postgresql/<version>/main/conf.d/`. Put the address of your machine in place of `<docker0 address>` in the command below:
 
 ```
-listen_addresses = 'localhost,172.17.0.1'
+echo "listen_addresses = 'localhost,<docker0 address>'" | sudo tee /etc/postgresql/18/main/conf.d/kenweave.conf
 ```
 
-Put the address of your machine in place of `172.17.0.1`. The command below shows the address of `docker0`; `172.17.0.1` is the usual value:
+The command below shows the address of `docker0`; `172.17.0.1` is the usual value:
 
 ```
 ip -4 addr show docker0
 ```
 
-- In `pg_hba.conf`, add one line for the subnet of `kenweave_default`, with `scram-sha-256`. The file is in the same folder as `postgresql.conf`, for example `/etc/postgresql/18/main/pg_hba.conf`. Put the line at the end of the file, or before any `reject` line. The subnet is the line `KENWEAVE_SUBNET` in `~/kenweave/.env` (the `--no-db` run of the step 2 wrote it, and the Compose file of the install fixes it, so it does not change after a down and up). Put the subnet of your install in place of `<subnet>`:
+- `pg_hba.conf`: add one line for the subnet of `kenweave_default`, with `scram-sha-256`. The file is in the same folder as `postgresql.conf`, for example `/etc/postgresql/18/main/pg_hba.conf`. Put the line at the end of the file, or before any `reject` line. The command below reads the subnet from the line `KENWEAVE_SUBNET` of `~/kenweave/.env` (the `--no-db` run of the step 2 wrote it, and the Compose file of the install fixes it, so it does not change after a down and up). It stops without a write when the value is empty, or the line is already in the file (a non-zero exit code means the chain stopped before the write). The file has the mode 640 and the owner `postgres`, so the check reads it with `sudo`:
+
+```
+SUBNET=$(grep -m 1 '^KENWEAVE_SUBNET=' ~/kenweave/.env | cut -d= -f2) && [ -n "$SUBNET" ] && ! sudo grep -q -F "$SUBNET" /etc/postgresql/18/main/pg_hba.conf && printf 'host    kenweave    kenweave    %s    scram-sha-256\n' "$SUBNET" | sudo tee -a /etc/postgresql/18/main/pg_hba.conf
+```
+
+The line in the file:
 
 ```
 host    kenweave    kenweave    <subnet>    scram-sha-256
@@ -363,8 +374,10 @@ The service `postgresql` restarts all clusters at once. The name of one cluster 
 ### 4. Finish the install
 
 ```
-bash ~/install.sh --finish --dir ~/kenweave
+bash ~/install.sh --finish --yes --dir ~/kenweave
 ```
+
+Without `--yes`, the run asks for the name of the web app key and for the bots, when the step 2 did not set them. An agent run has no terminal for the prompt, so an agent uses `--yes`.
 
 Expected: the script runs the migrations, makes the keys, starts the store and the web app, waits for `/health` and prints the next steps, as the step 4 above.
 
@@ -449,7 +462,7 @@ For a --no-db install, make the dump with the tools of your Postgres.
 3. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag in its place:
 
 ```
-KENWEAVE_TAG=v0.1.0
+KENWEAVE_TAG=v0.1.0-rc3
 cp -p ~/kenweave/docker-compose.yaml ~/kenweave/docker-compose.yaml.old
 curl -fsSL -o ~/kenweave/docker-compose.yaml "https://raw.githubusercontent.com/kenweave/kenweave/$KENWEAVE_TAG/docker-compose.install.yml"
 ```
@@ -487,18 +500,38 @@ The store of the old image finds the migrations already applied, and it answers 
 
 ## Remove an install
 
-Stop the stack and remove the volume of the database:
+1. Stop the stack and remove the volume of the database:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml down -v
 ```
 
-Expected: `docker compose -p kenweave -f ~/kenweave/docker-compose.yaml ps` shows no container. Run this check before the removal, because the removal deletes the Compose file.
+2. Check that the stack is down, while the Compose file still exists (the step 3 deletes it):
 
-Remove the install folder. An agent may need the OK of its user for the `rm` of the folder:
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml ps
+```
+
+Expected: no container.
+
+3. Remove the install folder:
 
 ```
 rm -rf ~/kenweave
 ```
 
-Expected: the folder is gone, and `docker ps -a --filter name=kenweave` shows no container. The script refuses a folder that is not empty, so a new install needs the removal of the folder.
+An agent may need the OK of its user for the `rm` of the folder. Without the OK, move the folder instead:
+
+```
+mv ~/kenweave ~/kenweave-old-$(date +%Y%m%d-%H%M%S)
+```
+
+The script then accepts a new install, because the `down -v` of the step 1 removed the containers and the volume, and the folder is gone. The user removes the old folder later.
+
+4. Check that no container of the install remains:
+
+```
+docker ps -a --filter name=kenweave
+```
+
+Expected: no container. The script refuses a folder that is not empty, so a new install needs the removal (or the move) of the folder.
