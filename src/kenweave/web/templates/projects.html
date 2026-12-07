@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Projects{% endblock %}
+{% block content %}
+<h1>Projects</h1>
+{% if scope.can_write %}<p><a href="/projects/new">Add a project</a></p>{% endif %}
+<table class="table table-compact">
+  {% for p in projects %}
+  <tr><td dir="auto"><a href="/projects/{{ p.id }}">{{ p.name }}</a> <span class="muted small">{{ p.status or 'active' }}</span></td>
+      <td class="muted">{% if p.members is not none %}{{ p.members }} {{ 'member' if p.members == 1 else 'members' }}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No projects yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

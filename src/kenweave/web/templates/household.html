@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ place.name }}{% endblock %}
+{% block content %}
+<h1 dir="auto">{{ place.name }}</h1>
+<p class="muted">{{ place.category or 'place' }}</p>
+{% if place.address %}
+<p dir="auto">{{ place.address.street }}{% if place.address.unit %} (unit {{ place.address.unit }}){% endif %}<br>{{ place.address.postal_code }} {{ place.address.city }}<br>{{ place.address.country_name or place.address.country }}</p>
+{% endif %}
+{% if scope.can_write %}<p><a href="/households/{{ place.id }}/edit">Edit this place</a>
+<details class="inline"><summary class="quiet">Delete this place…</summary>
+<form method="post" action="/households/{{ place.id }}/delete" class="inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households">
+  <button class="btn btn-danger">Delete this place</button></form></details></p>{% endif %}
+<section class="card">
+<h2>Members</h2>
+<table class="table table-compact">
+  {% for m in members %}
+  <tr><td dir="auto"><a href="/people/{{ m.person.id }}">{{ m.person.name or m.person.description }}</a></td>
+      <td class="muted small">{% if m.role %}<span dir="auto">{{ m.role }}</span>{% else %}—{% endif %}
+        {% if m.start_date %}from {{ m.start_date }}{% endif %} {% if m.end_date %}until {{ m.end_date }}{% endif %}</td>
+      <td>{% if scope.can_write %}
+        <a href="/relations/{{ m.link_id }}/edit?next=/households/{{ place.id }}">Edit</a>
+        <details class="inline"><summary class="quiet">Delete…</summary>
+        <form method="post" action="/relations/{{ m.link_id }}/delete" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households/{{ place.id }}">
+          <button class="btn btn-danger">Delete this relation</button></form></details>
+        {% if not m.end_date %}
+        <details class="inline"><summary class="quiet">End…</summary>
+        <form method="post" action="/relations/{{ m.link_id }}/end" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households/{{ place.id }}">
+          <input class="input" type="date" name="end_date" aria-label="End date"> <button class="btn btn-secondary">Save</button></form></details>{% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No members.</td></tr>{% endfor %}
+</table>
+</section>
+{% if scope.can_see('notes') %}
+<section class="card">
+<h2>Notes</h2>
+<table class="table table-compact">
+  {% for n in notes %}
+  <tr><td class="muted small nowrap">{{ n.date }}</td>
+      <td dir="auto">{{ n.text }}
+        {% set aud = audiences.get(n.id, []) %}{% if aud %}<div class="muted small">Audience: {% for l in all_labels if l.id in aud %}{{ l.name }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+        {% if n.source %}<div class="muted small">from {% if n.source.type == 'person' %}<a href="/people/{{ n.source.id }}" dir="auto">{{ n.source.name or n.source.description }}</a>{% else %}{{ n.source.name or n.source.description }}{% endif %}</div>{% endif %}
+      </td>
+      <td>{% if scope.can_write %}{# A delete is permanent, so a first click only opens the button. #}<details class="inline"><summary class="quiet">Delete…</summary>
+        <form method="post" action="/notes/{{ n.id }}/delete" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households/{{ place.id }}">
+        <button class="btn btn-danger">Delete this note</button></form></details>
+        {% if all_labels %}{# The audience is the label of the note. The select holds the labels the key holds. #}
+        <form method="post" action="/notes/{{ n.id }}/audience" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households/{{ place.id }}">
+          <select class="select" name="label_id" aria-label="Audience of the note">{% for l in all_labels %}<option value="{{ l.id }}"{% if l.id in aud %} selected{% endif %}>{{ l.name }}</option>{% endfor %}</select>
+          <button class="btn btn-secondary">Set the audience</button></form>{% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No notes.</td></tr>{% endfor %}
+</table>
+{% if scope.can_write and 'notes' in scope.fields %}
+<form method="post" action="/households/{{ place.id }}/notes" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="row">
+    <input class="input" name="text" required placeholder="Text of the note">
+    <label>Date <input class="input" type="date" name="date"></label>
+    <select class="select" name="audience" aria-label="Audience of the note"><option value="">Default</option>
+      {% for l in all_labels %}<option value="{{ l.name }}">{{ l.name }}</option>{% endfor %}</select>
+  </div>
+  <button class="btn btn-primary">Add the note</button>
+</form>
+{% endif %}
+</section>
+{% endif %}
+{% if ties %}
+<section class="card">
+<h2>Relations between the members</h2>
+<table class="table table-compact">
+  {% for entry in ties.relations if entry.relations %}
+  <tr><td dir="auto"><a href="/people/{{ entry.person.id }}">{{ entry.person.name or entry.person.description }}</a></td>
+      <td class="small">{% for item in entry.relations %}{{ item.text }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+  {% else %}<tr><td class="muted">No member has a relation to another member.</td></tr>{% endfor %}
+</table>
+<section class="card">
+</section>
+<h2>Members without a relation to another member</h2>
+{% if ties.without_relation %}
+<ul>
+  {% for p in ties.without_relation %}<li><a href="/people/{{ p.id }}" dir="auto">{{ p.name or p.description }}</a></li>{% endfor %}
+</ul>
+{% else %}<p class="muted">None.</p>{% endif %}
+</section>
+{% endif %}
+{% if scope.can_write and 'relations' in scope.fields %}
+<section class="card">
+<h2>Add a member</h2>
+<form method="get" class="card">
+  <input class="input" type="search" name="near" value="{{ near_q or '' }}" placeholder="Search a person" aria-label="Search a person">
+  <button class="btn btn-primary">Search</button>
+  {% if near_q %}<a href="/households/{{ place.id }}">Show the near people</a>{% endif %}
+  {# The matches go into the select below, which shows no change by itself. So say what the search found. #}
+  {% if near_q %}<div class="small">{% if near %}{{ near|length }} {{ 'person' if near|length == 1 else 'people' }} found. Choose in the list below.{% else %}No person found.{% endif %}</div>
+  {% elif not near %}<div class="muted small">No near people yet. Search a person to add.</div>{% endif %}
+</form>
+<form method="post" action="/members" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="place_id" value="{{ place.id }}">
+  <input type="hidden" name="predicate" value="{{ 'lives_at' if place.category == 'household' else 'member_of' }}">
+  <div class="row">
+    <span class="narrow">{{ 'lives at' if place.category == 'household' else 'member of' }}</span>
+    <select class="select" name="person_id" required><option value="">Choose a person</option>
+      {% for o in near %}<option value="{{ o.id }}"{% if near_q and near|length == 1 %} selected{% endif %}>{{ o.name or o.description }}</option>{% endfor %}</select>
+    {% if place.category != 'household' %}<input class="input" name="role" placeholder="Role, for example pupil or teacher" list="role-list" dir="auto">
+    <datalist id="role-list">{% for r in roles %}<option value="{{ r }}"></option>{% endfor %}</datalist>{% endif %}
+    <label>Start <input class="input" type="date" name="start_date"></label>
+    <label>End <input class="input" type="date" name="end_date"></label>
+  </div>
+  <button class="btn btn-primary">Add the member</button>
+</form>
+</section>
+{% endif %}
+{% endblock %}

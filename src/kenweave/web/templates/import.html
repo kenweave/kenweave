@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Import vCard{% endblock %}
+{% block content %}
+<h1>Import a vCard file</h1>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<p>Upload a <code>.vcf</code> file from Google Contacts, an iPhone or an Android phone. You see a preview first. The store writes nothing until you confirm.</p>
+{% if scope.can_write %}
+<form method="post" enctype="multipart/form-data" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input class="input" type="file" name="file" accept=".vcf,text/vcard,text/x-vcard" required>
+  <p class="muted small">At most 5 MB and 2000 cards. vCard 3.0 and 4.0.</p>
+  <button class="btn btn-primary">Show the preview</button>
+</form>
+{% else %}<p class="alert alert-error">This key has read access only.</p>{% endif %}
+{% endblock %}

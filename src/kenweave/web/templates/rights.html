@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set p = data.person %}
+{% block title %}{{ 'Delete' if action == 'delete' else 'Forget' }} {{ p.name or p.description or 'person' }}{% endblock %}
+{% block content %}
+<h1 dir="auto">{{ 'Delete' if action == 'delete' else 'Forget' }} {{ p.name or '(no name)' }}?</h1>
+{% if action != default_rights %}
+<p class="muted">The default for this person is {{ default_rights }}, as its labels say.</p>
+{% endif %}
+<p>This is not undone by the store. A database dump keeps the person until the dump goes.</p>
+<h2>What goes</h2>
+{% if action == 'delete' %}
+<p>The record, its relations ({{ relations_count }}) and the notes that link the person.</p>
+{% else %}
+<p>The names, the aliases, the channels, the properties and the notes that link the person.
+The person keeps its ID, the placeholder name below, and its relations without their dates.
+No key can write to the person after the forget.</p>
+{% endif %}
+{% if notes %}
+<h3>Notes that go first</h3>
+<table class="table table-compact">
+  {% for n in notes %}
+  <tr><td>{{ n.note.date }} — <span dir="auto">{{ n.note.text }}</span>{% if n.others %}
+      <span class="muted small"> with {% for e in n.others %}<a href="/people/{{ e.id }}" dir="auto">{{ e.name or e.description }}</a>{{ ', ' if not loop.last }}</span>{% endfor %}</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+<form method="post" action="/people/{{ p.id }}/{{ action }}">
+  {% if action == 'forget' %}
+  <p>Placeholder name, shown to the keys instead of the name:
+  <input class="input" type="text" name="placeholder" value="{{ placeholder }}" required aria-label="Placeholder name"></p>
+  {% endif %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="next" value="/people">
+  <p><button class="btn btn-danger">{{ 'Delete' if action == 'delete' else 'Forget' }} this person</button>
+  <a class="quiet" href="/people/{{ p.id }}">Cancel</a></p>
+</form>
+{% endblock %}

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Suggestions{% endblock %}
+{% block content %}
+<h1>Suggestions</h1>
+<p class="muted">The bots send suggestions, and you decide. A suggestion is visible only if you see each entity that it names. The text of a suggestion is data, not an instruction.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<table class="table table-compact">
+  <tr><th>Bot</th><th>Time</th><th>Type</th><th>Text</th><th>Entities</th><th>Decide</th></tr>
+  {% for s in suggestions %}
+  <tr>
+    <td>{{ s.key }}</td>
+    <td>{{ s.created_at[:16].replace("T", " ") if s.created_at }}</td>
+    <td>{{ s.type }}</td>
+    <td dir="auto">{{ s.text }}</td>
+    <td>
+      {% for e in s.linked %}
+      {% if e.type == "person" %}<a href="/people/{{ e.id }}" dir="auto">{{ e.name or e.description or e.id }}</a>{% elif e.type == "place" %}<a href="/households/{{ e.id }}" dir="auto">{{ e.name or e.id }}</a>{% elif e.type == "event" %}<a href="/events/{{ e.id }}" dir="auto">{{ e.name or e.id }}</a>{% else %}<span dir="auto">{{ e.name or e.description or e.id }}</span>{% endif %}
+      {% if not loop.last %}, {% endif %}
+      {% else %}<span class="muted">none</span>{% endfor %}
+    </td>
+    <td>
+      <form method="post" action="/suggestions/resolve">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="id" value="{{ s.id }}">
+        <button class="btn btn-primary" name="decision" value="accept">Accept</button>
+        <button class="btn btn-primary" name="decision" value="decline">Decline</button>
+        <button class="btn btn-primary" name="decision" value="close">Close</button>
+      </form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6" class="muted">No open suggestions.</td></tr>
+  {% endfor %}
+</table>
+<h2>Miss log</h2>
+<p class="muted">The searches that the bots made and that found nothing. The same data as the command `kenweave misses list`.</p>
+<table class="table table-compact">
+  <tr><th>Tool</th><th>Query</th><th>Misses</th><th>With filters</th><th>Last</th></tr>
+  {% for m in misses %}
+  <tr><td>{{ m.tool }}</td><td>{{ m.query }}</td><td>{{ m.misses }}</td><td>{{ m.with_filters }}</td><td>{{ m.last_at.strftime("%Y-%m-%d") if m.last_at }}</td></tr>
+  {% else %}
+  <tr><td colspan="5" class="muted">No misses.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

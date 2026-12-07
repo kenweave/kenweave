@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Keys{% endblock %}
+{% block content %}
+<h1>Keys</h1>
+<p class="muted">The keys of the store. The page shows no key value and no hash. A label that the key of this page does not hold does not show. A new key shows its value one time only. A click on a name opens the page of the key.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+{% if new_key %}
+<p class="alert alert-success">Key '{{ new_key.name }}' made. Copy it now. The store cannot show it again.</p>
+<p><code>{{ new_key.value }}</code></p>
+{% endif %}
+{% if not admin_writes %}<p class="muted">Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on.</p>{% endif %}
+<div class="table-wrap">
+<table class="table table-compact">
+  <tr><th>Name</th><th>Access</th><th>Role</th><th>Kind</th><th>State</th><th>Person</th><th>Labels</th><th>Default label</th></tr>
+  {% for k in keys %}
+  <tr>
+    <td><a href="/keys/{{ k.name }}"><code>{{ k.name }}</code></a></td>
+    <td>{{ k.access }}</td>
+    <td>{{ k.role }}</td>
+    <td>{{ k.kind }}</td>
+    <td>{{ "active" if k.active else "disabled" }}</td>
+    <td>
+      {% if k.person %}{{ k.person }}{% elif k.person_hidden %}<span class="muted">a person is set, not visible to this key</span>{% else %}-{% endif %}
+    </td>
+    <td>
+      {{ k.labels | join(", ") or "-" }}{% if k.hidden_labels %} <span class="muted">labels not visible to this key</span>{% endif %}
+    </td>
+    <td>
+      {% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">not visible to this key</span>{% else %}-{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% if admin_writes %}
+<h2>Make a key</h2>
+<form method="post" action="/admin/keys">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="name">Name</label>
+  <input class="input" id="name" name="name" value="{{ name or '' }}">
+  <label for="access">Access</label>
+  <select class="select" id="access" name="access">
+    <option value="read"{% if access != "write" %} selected{% endif %}>read</option>
+    <option value="write"{% if access == "write" %} selected{% endif %}>write</option>
+  </select>
+  <label for="kind">Kind</label>
+  <select class="select" id="kind" name="kind">
+    <option value="agent"{% if kind != "person" %} selected{% endif %}>agent</option>
+    <option value="person"{% if kind == "person" %} selected{% endif %}>person</option>
+  </select>
+  <label for="role">Role</label>
+  <select class="select" id="role" name="role">
+    <option value="member"{% if role != "admin" %} selected{% endif %}>member</option>
+    <option value="admin"{% if role == "admin" %} selected{% endif %}>admin</option>
+  </select>
+  <label for="labels">Labels</label>
+  <input class="input" id="labels" name="labels" value="{{ labels_text or '' }}" placeholder="comma list, or all of the key of this page">
+  <label for="fields">Field groups</label>
+  <input class="input" id="fields" name="fields" value="{{ fields_text or '' }}" placeholder="comma list, or all, or none">
+  <label for="default_label">Default label</label>
+  <input class="input" id="default_label" name="default_label" value="{{ default_label or '' }}" placeholder="needed for a write key">
+  <p><button class="btn btn-primary">Make the key</button></p>
+</form>
+{% endif %}
+{% endblock %}

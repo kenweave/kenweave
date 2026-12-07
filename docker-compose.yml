@@ -1,0 +1,77 @@
+# Local run for development. The passwords and keys here are for local use only.
+services:
+  db:
+    image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    environment:
+      POSTGRES_USER: people
+      POSTGRES_PASSWORD: people-dev
+      POSTGRES_DB: people
+    ports:
+      # A high host port, so that it does not clash with a Postgres on the host.
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U people -d people"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The test database of the test suite. It holds no real data, so it has no
+  # volume, no password (trust authentication), and a loopback port only.
+  # Start it with `docker compose up -d test-db`.
+  test-db:
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: people
+      POSTGRES_DB: people
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      # 54330, so that it does not clash with the Postgres of the local run (54329).
+      - "127.0.0.1:54330:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U people -d people"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  server:
+    build: .
+    # Both services use this image, so Compose builds it one time.
+    image: kenweave:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KENWEAVE_DB_HOST: db
+      KENWEAVE_DB_PORT: "5432"
+      KENWEAVE_DB_NAME: people
+      KENWEAVE_DB_USER: people
+      KENWEAVE_DB_PASSWORD: people-dev
+      # Load the invented seed family on the first start.
+      KENWEAVE_SEED: "1"
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  # The web app. It has no login. It listens on the host loopback address only.
+  ui:
+    image: kenweave:local
+    command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
+    depends_on:
+      db:
+        condition: service_healthy
+      server:
+        condition: service_started
+    environment:
+      KENWEAVE_DB_HOST: db
+      KENWEAVE_DB_PORT: "5432"
+      KENWEAVE_DB_NAME: people
+      KENWEAVE_DB_USER: people
+      KENWEAVE_DB_PASSWORD: people-dev
+      # A seed key with write access to all labels. Use it for a local run only.
+      KENWEAVE_UI_KEY: dev-key-ui
+    ports:
+      - "127.0.0.1:8090:8090"
+
+volumes:
+  pgdata:

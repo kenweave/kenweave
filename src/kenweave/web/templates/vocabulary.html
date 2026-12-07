@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Vocabulary{% endblock %}
+{% block content %}
+<h1>Vocabulary</h1>
+<p class="muted">The word lists of the store. A scheme is one list, for example the place categories or the roles. The page of a scheme holds the terms, and the forms to add and to edit them. The tool and the other tools use the codes.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<table class="table table-compact">
+  <tr><th>Code</th><th>Label</th><th>Definition</th><th>Terms</th><th></th></tr>
+  {% for s in schemes %}
+  <tr>
+    <td><code>{{ s.code }}</code></td>
+    <td dir="auto">{{ s.label }}</td>
+    <td dir="auto">{{ s.definition or '' }}</td>
+    <td>{{ s.term_count }}</td>
+    <td dir="auto"><a href="/vocabulary/{{ s.code }}">{{ s.label }}</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% if scope.can_write %}
+<h2>Add a scheme</h2>
+<form method="post" action="/vocabulary/schemes">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="code">Code</label>
+  <input class="input" id="code" name="code" value="{{ code or '' }}" placeholder="for example pet_type">
+  <label for="label">Label</label>
+  <input class="input" id="label" name="label" placeholder="for example pet type" dir="auto">
+  <label for="definition">Definition</label>
+  <input class="input" id="definition" name="definition" dir="auto">
+  <p class="muted small">The code is lower case, of letters and numbers, with one underscore between the parts.</p>
+  <p><button class="btn btn-primary">Add the scheme</button></p>
+</form>
+{% endif %}
+{% endblock %}

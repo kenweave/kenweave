@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>People</h1>
+<form method="get" action="/" class="row">
+  <input class="input" type="search" name="q" value="{{ q }}" placeholder="Search by name or alias">
+  <select name="label" class="select narrow">
+    <option value="">All labels</option>
+    {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
+  </select>
+  <button class="btn btn-primary narrow">Search</button>
+</form>
+{% if scope.can_write %}<p><a href="/people/new">Add a person</a></p>{% endif %}
+<p class="muted small">{{ total }} {{ 'person' if total == 1 else 'people' }}</p>
+<table class="table table-compact people-list">
+  {% for p in people %}
+  <tr><td dir="auto"><a href="/people/{{ p.id }}">{{ p.name or p.description or '(no name)' }}</a>
+      {% if not p.name and p.description %}<span class="muted small">no name yet</span>{% endif %}</td></tr>
+  {% else %}
+  <tr><td class="muted">No people found.</td></tr>
+  {% endfor %}
+</table>
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a href="/?q={{ q|urlencode }}&label={{ (label or '')|urlencode }}&page={{ page - 1 }}">Previous</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="/?q={{ q|urlencode }}&label={{ (label or '')|urlencode }}&page={{ page + 1 }}">Next</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

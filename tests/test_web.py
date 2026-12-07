@@ -1,0 +1,2965 @@
+"""The web app with the Starlette test client, against a real Postgres.
+
+The web routes commit their writes, so this module has a database of its own.
+"""
+
+import datetime as dt
+import re
+import uuid
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+from starlette.testclient import TestClient
+
+from kenweave import keys, seed, service
+from kenweave.db import make_pool
+from kenweave.migrate import migrate
+from kenweave.scope import authenticate, hash_key
+from kenweave.seed import DEV_KEYS
+from kenweave.web.app import build_ui_app
+
+from .conftest import World, _fresh_database
+
+HOST = "127.0.0.1:8090"
+ORIGIN = f"http://{HOST}"
+
+
+@pytest.fixture(scope="module")
+def world():
+    url = _fresh_database("people_web_test")
+    with psycopg.connect(url, row_factory=dict_row) as conn:
+        migrate(conn)
+        ids = seed.load(conn)
+    return World(url, ids)
+
+
+@pytest.fixture(scope="module")
+def pool(world):
+    pool = make_pool(world.conninfo)
+    yield pool
+    pool.close()
+
+
+def make_client(pool, key: str | None = DEV_KEYS["ui"], **kw) -> TestClient:
+    app = build_ui_app(pool, key, hosts=(HOST, "localhost:8090"), **kw)
+    return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+
+
+@pytest.fixture(scope="module")
+def client(pool):
+    # One app per module: the Jinja template cache is shared between the tests,
+    # so a test does not recompile every template. The CSRF token is a pure
+    # function of the cookie, and each TestClient keeps its own cookie jar.
+    return make_client(pool)
+
+
+def token(client: TestClient) -> str:
+    html = client.get("/people/new").text
+    match = re.search(r'name="csrf_token" value="([0-9a-f]+)"', html)
+    assert match
+    return match.group(1)
+
+
+def post(client: TestClient, path: str, data: dict, **kw):
+    data = {"csrf_token": token(client), **data}
+    return client.post(path, data=data, headers={"Origin": ORIGIN}, **kw)
+
+
+def count(world, table: str) -> int:
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        return conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]  # noqa: S608
+
+
+def person_id_from(response) -> str:
+    assert response.status_code == 303, response.text
+    return response.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+
+
+# --- pages -------------------------------------------------------------------------------
+
+
+def test_index_shows_the_seed_family_and_search(client):
+    html = client.get("/").text
+    assert "Hendrik Vos" in html and "Els Vos" in html
+    found = client.get("/?q=Janneman").text
+    assert "Jan Vos" in found and "Hendrik Vos" not in found
+
+
+def test_person_page(client, world):
+    html = client.get(f"/people/{world.ids['jan']}").text
+    assert "Jan Vos" in html and "1980-05-14" in html
+    assert "jan@example.invalid" in html and "Linden Street 4" in html
+    assert "Noa Vos" in html  # a child
+    noa = client.get(f"/people/{world.ids['noa']}").text
+    assert "Grandparents" in noa and "Hendrik Vos" in noa  # derived
+
+
+def test_unknown_and_hidden_person_look_the_same(pool, client, world):
+    missing = client.get("/people/00000000-0000-0000-0000-000000000000")
+    leak = make_client(pool, DEV_KEYS["leak"]).get(f"/people/{world.ids['jan']}")
+    assert missing.status_code == leak.status_code == 404
+    message = '<p class="alert alert-error">No entity with this ID is visible to this key.</p>'
+    assert message in missing.text and message in leak.text
+    assert client.get("/people/not-a-uuid").status_code in (400, 404)
+
+
+def test_households_pages(client, world):
+    assert "Linden Street 4" in client.get("/households").text
+    html = client.get(f"/households/{world.ids['h_linden']}").text
+    assert "Noa Vos" in html and "Utrecht" in html
+    # The members have relations to each other. Nobody is without one.
+    assert "daughter of Jan Vos and Sanne Mulder" in html
+    assert "Members without a relation to another member" in html
+    assert '<p class="muted">None.</p>' in html
+
+
+def test_the_person_page_shows_the_last_contact(client, pool, world):
+    # The last contact of the page is the same day as last_contact in get_person, in the
+    # top table after Labels. A person without a contact shows a dash. A key that does not
+    # see the field group properties gets no row.
+    name = f"Day of contact {uuid.uuid4().hex[:6]}"
+    key = "noprops-test-key"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        with_day = service.set_person(
+            conn, scope, name=name, contacted_on="2026-06-01", labels=["family"]
+        )["person"]["id"]
+        with_none = service.set_person(conn, scope, name=f"{name} none", labels=["family"])[
+            "person"
+        ]["id"]
+        day = (service.get_person(conn, scope, with_day)["person"].get("properties") or {}).get(
+            "last_contact"
+        )
+        assert day == "2026-06-01"
+        conn.execute(
+            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
+            " VALUES ('noprops', %s, 'read', NULL, %s::text[])",
+            (hash_key(key), ["relations"]),
+        )
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id)"
+            " SELECT k.id, l.id FROM keys k JOIN entities l"
+            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'noprops'"
+        )
+        conn.commit()
+        try:
+            html = client.get(f"/people/{with_day}").text
+            assert day in html
+            assert html.index("<dt>Labels</dt>") < html.index("<dt>Last contact</dt>")
+            assert "<dt>Last contact</dt><dd>-</dd>" in client.get(f"/people/{with_none}").text
+            no_props = make_client(pool, key).get(f"/people/{with_day}")
+            assert no_props.status_code == 200
+            assert "<dt>Last contact</dt>" not in no_props.text
+        finally:
+            conn.execute(
+                "DELETE FROM key_labels WHERE key_id = (SELECT id FROM keys WHERE name = 'noprops')"
+            )
+            conn.execute("DELETE FROM keys WHERE name = 'noprops'")
+            conn.execute("DELETE FROM entities WHERE id = %s", (with_day,))
+            conn.execute("DELETE FROM entities WHERE id = %s", (with_none,))
+            conn.commit()
+
+
+def test_the_person_page_shows_the_enrichment_source_mark(client, pool, world):
+    # The page shows the source mark of the enrichment, with the same macro as the other
+    # values. The mark shows only where its value shows: a key that does not see the field
+    # group properties sees neither the enrichment nor its mark.
+    jan = world.ids["jan"]
+    key = "noenr-test-key"
+    html = client.get(f"/people/{jan}").text
+    # The value shows (the status of the search), and the mark carries the kind and flag.
+    assert "found" in html
+    assert 'title="Source of the value"' in html
+    assert "web, proposed" in html
+    # A key that does not see the field group properties sees no mark.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        conn.execute(
+            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
+            " VALUES ('noenr', %s, 'read', NULL, %s::text[])",
+            (hash_key(key), ["relations"]),
+        )
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id)"
+            " SELECT k.id, l.id FROM keys k JOIN entities l"
+            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'noenr'"
+        )
+        conn.commit()
+        try:
+            no_props = make_client(pool, key).get(f"/people/{jan}")
+            assert no_props.status_code == 200
+            assert 'title="Source of the value"' not in no_props.text
+        finally:
+            conn.execute(
+                "DELETE FROM key_labels WHERE key_id = (SELECT id FROM keys WHERE name = 'noenr')"
+            )
+            conn.execute("DELETE FROM keys WHERE name = 'noenr'")
+            conn.commit()
+
+
+def test_the_person_page_shows_the_source_mark_of_each_note(client, pool, world):
+    # The page shows the source mark of a note, with the same macro as the other values.
+    # The mark shows only where its value shows: a key that does not see the note sees no
+    # mark of it.
+    jan = world.ids["jan"]
+    note_text = f"A note with a mark {uuid.uuid4().hex[:6]}"
+    key = "nonote-test-key"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        note_id = service.add_note(
+            conn,
+            scope,
+            text=note_text,
+            linked_ids=[jan],
+            source={"kind": "web", "url": "https://harbor-bridge.example.org"},
+        )["note"]["id"]
+        conn.execute(
+            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
+            " VALUES ('nonote', %s, 'read', NULL, %s::text[])",
+            (hash_key(key), ["relations"]),
+        )
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id)"
+            " SELECT k.id, l.id FROM keys k JOIN entities l"
+            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'nonote'"
+        )
+        conn.commit()
+        try:
+            html = client.get(f"/people/{jan}").text
+            assert note_text in html
+            # The mark of the note sits right after the text of the note.
+            assert (
+                re.search(
+                    re.escape(note_text)
+                    + r'\s*<span class="muted small" title="Source of the value">',
+                    html,
+                )
+                is not None
+            )
+            # A key that does not see the notes sees no note and no mark.
+            no_note = make_client(pool, key).get(f"/people/{jan}")
+            assert no_note.status_code == 200
+            assert note_text not in no_note.text
+            assert 'title="Source of the value"' not in no_note.text
+        finally:
+            conn.execute(
+                "DELETE FROM key_labels WHERE key_id = (SELECT id FROM keys WHERE name = 'nonote')"
+            )
+            conn.execute("DELETE FROM keys WHERE name = 'nonote'")
+            conn.execute("DELETE FROM entities WHERE id = %s", (note_id,))
+            conn.commit()
+
+
+def test_the_households_page_hides_the_address_without_the_field(pool, world):
+    # A key that sees the family places but has no address field group.
+    key = "noaddr-test-key"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        conn.execute(
+            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
+            " VALUES ('noaddr', %s, 'read', NULL, %s::text[])",
+            (hash_key(key), ["relations"]),
+        )
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id)"
+            " SELECT k.id, l.id FROM keys k JOIN entities l"
+            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'noaddr'"
+        )
+        conn.commit()
+        try:
+            narrow = make_client(pool, key)
+            html = narrow.get("/households").text
+            assert "Linden Street 4" in html and "Utrecht" not in html
+            assert "Utrecht" in make_client(pool).get("/households").text
+        finally:
+            conn.execute(
+                "DELETE FROM key_labels WHERE key_id = (SELECT id FROM keys WHERE name = 'noaddr')"
+            )
+            conn.execute("DELETE FROM keys WHERE name = 'noaddr'")
+            conn.commit()
+
+
+def test_names_are_escaped(client, world):
+    r = post(client, "/people/new", {"name": "<script>alert(1)</script>", "labels": ""})
+    pid = person_id_from(r)
+    for page in (f"/people/{pid}", "/", f"/people/{pid}/edit"):
+        html = client.get(page).text
+        assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in client.get(f"/people/{pid}").text
+
+
+# --- writes ------------------------------------------------------------------------------
+
+
+def test_add_person_with_everything_and_audit(client, world):
+    audit_before = count(world, "audit_log")
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        labels = {x["name"]: x["id"] for x in service.list_labels(conn, scope)}
+    r = post(
+        client,
+        "/people/new",
+        {
+            "name": "Web Testpersoon",
+            "gender": "female",
+            "birthday": "1991-02-03",
+            "labels": [labels["family"], labels["daycare"]],
+            "alias_name_0": "Webbie", "alias_kind_0": "nickname", "alias_lang_0": "nl",
+            "alias_name_1": "Tante Web", "alias_kind_1": "alias", "alias_lang_1": "nl",
+            "alias_users_1": world.ids["noa"],
+            "chan_kind_0": "phone", "chan_value_0": "+31 6 5555 5555",
+            "chan_kind_1": "mail", "chan_value_1": "web@example.invalid",
+            "chan_pref": "1",
+        },
+    )  # fmt: skip
+    pid = person_id_from(r)
+    html = client.get(r.headers["location"]).text
+    assert "Saved" in html and "Web Testpersoon" in html and "1991-02-03" in html
+    assert "Webbie" in html and "Tante Web" in html and "web@example.invalid" in html
+    assert "daycare" in html
+    assert count(world, "audit_log") > audit_before
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT k.name FROM audit_log a JOIN keys k ON k.id = a.key_id WHERE a.target_id = %s",
+            (pid,),
+        ).fetchall()
+    assert {r["name"] for r in row} == {"ui"}
+
+
+def test_edit_person(client):
+    pid = person_id_from(post(client, "/people/new", {"name": "Eerst", "labels": ""}))
+    form = client.get(f"/people/{pid}/edit").text
+    assert 'value="Eerst"' in form
+    r = post(
+        client, f"/people/{pid}/edit",
+        {"name": "Daarna", "birthday_no_year": "--02-29", "gender": "other",
+         "labels": "", "alias_name_0": "Bijnaam", "alias_kind_0": "nickname"},
+    )  # fmt: skip
+    # No label was sent: the form shows again with an error and keeps what was typed.
+    assert r.status_code == 400 and "at least one label" in r.text and "Daarna" in r.text
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', form)
+    r = post(
+        client, f"/people/{pid}/edit",
+        {"name": "Daarna", "birthday_no_year": "--02-29", "gender": "other", "labels": labels[0],
+         "alias_name_0": "Bijnaam", "alias_kind_0": "nickname"},
+    )  # fmt: skip
+    html = client.get(r.headers["location"]).text
+    assert "Daarna" in html and "--02-29" in html and "no year" in html and "Bijnaam" in html
+
+
+def test_the_died_field_stores_the_three_forms_and_shows_the_error(client):
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', client.get("/people/new").text)
+    r = post(
+        client, "/people/new",
+        {"name": "Dode Testman", "birthday": "1950-02-03", "died": "2021-03-14",
+         "labels": labels[0]},
+    )  # fmt: skip
+    pid = person_id_from(r)
+    page = client.get(f"/people/{pid}").text
+    # The person page shows the death below the birthday.
+    assert "Passed away</dt><dd>2021-03-14" in page
+    assert page.index("1950-02-03") < page.index("Passed away</dt>")
+    form = client.get(f"/people/{pid}/edit").text
+    assert 'name="died"' in form and 'value="2021-03-14"' in form
+    base = {"name": "Dode Testman", "birthday": "1950-02-03", "labels": labels[0]}
+    for value in ("2019", "unknown", "2020-05-05"):
+        r = post(client, f"/people/{pid}/edit", {**base, "died": value})
+        assert r.status_code == 303
+        assert f"Passed away</dt><dd>{value}" in client.get(f"/people/{pid}").text
+    # The same errors as the tool, with an example. The form keeps what was typed.
+    for value, text in (
+        ("soon", "must look like YYYY-MM-DD, YYYY or unknown"),
+        ("9999", "in the future"),
+        ("1949", "before the birthday"),
+    ):
+        r = post(client, f"/people/{pid}/edit", {**base, "died": value})
+        assert r.status_code == 400 and text in r.text and "2021-03-14" in r.text
+        assert f'value="{value}"' in r.text
+    assert "Passed away</dt><dd>2020-05-05" in client.get(f"/people/{pid}").text
+    # An empty field clears the death, and the person page has no "Passed away" line.
+    r = post(client, f"/people/{pid}/edit", {**base, "died": ""})
+    assert r.status_code == 303
+    assert "Passed away</dt>" not in client.get(f"/people/{pid}").text
+
+
+def test_add_change_and_delete_a_profile(client):
+    # The new person form has one empty profile row.
+    new = client.get("/people/new").text
+    assert 'name="profile_site_0"' in new and 'name="profile_url_0"' in new
+    pid = person_id_from(post(client, "/people/new", {"name": "Profiel Persoon", "labels": ""}))
+    form = client.get(f"/people/{pid}/edit").text
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', form)
+    # Add a profile. An empty second row is ignored.
+    r = post(
+        client, f"/people/{pid}/edit",
+        {"name": "Profiel Persoon", "labels": labels[0],
+         "profile_site_0": "LinkedIn", "profile_url_0": "https://www.linkedin.com/in/profiel",
+         "profile_site_1": "", "profile_url_1": ""},
+    )  # fmt: skip
+    assert r.status_code == 303, r.text
+    html = client.get(f"/people/{pid}").text
+    assert "linkedin" in html and "https://www.linkedin.com/in/profiel" in html
+    # The edit form shows the stored profile, in lower case.
+    edit = client.get(f"/people/{pid}/edit").text
+    assert 'value="linkedin"' in edit and 'value="https://www.linkedin.com/in/profiel"' in edit
+    # A new list replaces the stored list.
+    r = post(
+        client, f"/people/{pid}/edit",
+        {"name": "Profiel Persoon", "labels": labels[0],
+         "profile_site_0": "website", "profile_url_0": "https://profiel.example"},
+    )  # fmt: skip
+    assert r.status_code == 303, r.text
+    html = client.get(f"/people/{pid}").text
+    assert "https://profiel.example" in html and "linkedin.com" not in html
+    # An empty list clears the profiles.
+    r = post(client, f"/people/{pid}/edit", {"name": "Profiel Persoon", "labels": labels[0]})
+    assert r.status_code == 303, r.text
+    html = client.get(f"/people/{pid}").text
+    assert "No profiles." in html and "profiel.example" not in html
+
+
+def test_add_and_clear_the_networking_fields(client):
+    from kenweave import periods  # noqa: PLC0415
+
+    # The new person form has the networking fields.
+    new = client.get("/people/new").text
+    assert (
+        'name="interests"' in new
+        and 'name="enrich_status"' in new
+        and 'name="enrich_sources"' in new
+    )
+    today = periods.today().isoformat()
+    pid = person_id_from(
+        post(
+            client, "/people/new",
+            {"name": "Netwerk Persoon", "labels": "",
+             "interests": " Sailing ,  Jazz  Club", "likes": "Dana", "dislikes": "loud music",
+             "enrich_status": "found", "enrich_checked_at": today,
+             "enrich_sources": "https://example.com/netwerk\nhttps://news.example.com/netwerk"},
+        )
+    )  # fmt: skip
+    html = client.get(f"/people/{pid}").text
+    # The lists are trimmed, the case stays, and the sources are links.
+    assert "Sailing, Jazz Club" in html and "Dana" in html and "loud music" in html
+    assert "found" in html and today in html
+    assert '<a href="https://news.example.com/netwerk">' in html
+    # The edit form shows the stored values.
+    edit = client.get(f"/people/{pid}/edit").text
+    assert 'value="Sailing, Jazz Club"' in edit
+    assert '<option value="found" selected>' in edit
+    assert f'value="{today}"' in edit
+    # A new list replaces the stored list, and an empty status clears the enrichment.
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', edit)
+    r = post(
+        client,
+        f"/people/{pid}/edit",
+        {"name": "Netwerk Persoon", "labels": labels[0], "interests": "Chess"},
+    )
+    assert r.status_code == 303, r.text
+    html = client.get(f"/people/{pid}").text
+    assert "Chess" in html and "Sailing" not in html
+    assert "No search." in html and "news.example.com" not in html
+    assert "No likes." in html and "No dislikes." in html
+
+
+def test_new_person_gets_only_the_chosen_label(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        labels = {x["name"]: x["id"] for x in service.list_labels(conn, scope)}
+    # The user unticks the default label "family" and ticks "daycare".
+    pid = person_id_from(
+        post(client, "/people/new", {"name": "Alleen Opvang", "labels": labels["daycare"]})
+    )
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert [x["name"] for x in service.entity_labels(conn, scope, pid)] == ["daycare"]
+    assert "the default label (family)" in client.get("/people/new").text
+
+
+def test_a_label_outside_the_key_fails(pool, world):
+    # the network bot holds the label work only. A form that sends the family label fails.
+    q = make_client(pool, DEV_KEYS["network-bot"])
+    r = post(q, "/people/new", {"name": "Geen Label", "labels": world.ids["label:family"]})
+    assert r.status_code == 400 and "No entity with this ID is visible to this key." in r.text
+
+
+def test_arrows_and_save_and_edit_next(client):
+    a, b, c = (
+        person_id_from(post(client, "/people/new", {"name": f"Pijl {x}", "labels": ""}))
+        for x in "ABC"
+    )
+    page = client.get(f"/people/{b}").text
+    assert f'href="/people/{a}" rel="prev"' in page and f'href="/people/{c}" rel="next"' in page
+    form = client.get(f"/people/{b}/edit").text
+    assert f'href="/people/{c}/edit" rel="next"' in form and "Save and edit next" in form
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)" checked', form)
+    r = post(
+        client, f"/people/{b}/edit",
+        {"name": "Pijl B", "gender": "male", "labels": labels, "then": "next"},
+    )  # fmt: skip
+    assert r.headers["location"] == f"/people/{c}/edit?done=saved"
+    assert "male" in client.get(f"/people/{b}").text
+    # The plain "Save" button still goes back to the person page.
+    r = post(client, f"/people/{b}/edit", {"name": "Pijl B", "labels": labels})
+    assert r.headers["location"] == f"/people/{b}?done=saved"
+
+
+def test_a_failed_save_writes_nothing(client, world):
+    before = count(world, "entities")
+    r = post(client, "/people/new", {"name": "Half", "birthday": "geen datum", "labels": ""})
+    assert r.status_code == 400 and "not a date" in r.text
+    r = post(client, "/people/new", {"name": "Half", "chan_kind_0": "mail", "chan_value_0": "x"})
+    assert r.status_code == 400
+    assert count(world, "entities") == before
+
+
+def test_birthday_and_birthday_no_year_together_fail(client):
+    r = post(
+        client,
+        "/people/new",
+        {"name": "Beide", "labels": "", "birthday": "2000-01-01", "birthday_no_year": "--01-02"},
+    )  # fmt: skip
+    assert r.status_code == 400 and "not both" in r.text
+
+
+def test_household_member_and_end_relation(client, world):
+    r = post(
+        client, "/households/new",
+        {"street": "Web Straat 1", "city": "Zeist", "postal_code": "3700 AA"},
+    )  # fmt: skip
+    hid = person_id_from(r)
+    assert "Web Straat 1, Zeist" in client.get(f"/households/{hid}").text
+    pid = person_id_from(post(client, "/people/new", {"name": "Inwoner", "labels": ""}))
+    r = post(
+        client, "/members",
+        {"place_id": hid, "person_id": pid, "start_date": "2026-01-01", "next": f"/people/{pid}"},
+    )  # fmt: skip
+    assert r.headers["location"] == f"/people/{pid}?done=added"
+    html = client.get(f"/households/{hid}").text
+    assert "Inwoner" in html and "from 2026-01-01" in html
+    rel_id = re.search(r"/relations/([0-9a-f-]+)/end", html).group(1)
+    r = post(
+        client, f"/relations/{rel_id}/end", {"end_date": "2026-06-01", "next": f"/households/{hid}"}
+    )
+    assert r.status_code == 303
+    assert "until 2026-06-01" in client.get(f"/households/{hid}").text
+    edit = post(
+        client, f"/households/{hid}/edit", {"name": "Nieuwe Naam", "street": "Web Straat 2"}
+    )
+    assert "Nieuwe Naam" in client.get(edit.headers["location"]).text
+
+
+def test_end_of_a_relation_with_a_hidden_end_is_a_404(pool, world):
+    # The leak key sees Noa, not Jan. Ending their link must look like an unknown ID.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rid = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'parent'"
+            " AND %s IN (subject_id, object_id) AND %s IN (subject_id, object_id)",
+            (world.ids["jan"], world.ids["noa"]),
+        ).fetchone()["id"]
+    leak = make_client(pool, DEV_KEYS["leak"])
+    r = post(leak, f"/relations/{rid}/end", {"end_date": "2026-01-01"})
+    assert r.status_code == 404
+    assert "No entity with this ID is visible to this key." in r.text
+
+
+def test_household_page_lists_members_without_a_relation(client, world):
+    hid = person_id_from(post(client, "/households/new", {"street": "Pad 1", "city": "Zeist"}))
+    pids = [
+        person_id_from(post(client, "/people/new", {"name": name, "labels": ""}))
+        for name in ("Bas Wit", "Els Wit")
+    ]
+    for pid in pids:
+        post(client, "/members", {"place_id": hid, "person_id": pid, "next": f"/people/{pid}"})
+    html = client.get(f"/households/{hid}").text
+    missing = html.split("Members without a relation to another member")[1].split("Add a member")[0]
+    assert "Bas Wit" in missing and "Els Wit" in missing
+    # A spouse relation moves both out of the list and onto the page as relations.
+    post(client, "/relations", {"person_id": pids[0], "predicate": "spouse", "other_id": pids[1]})
+    html = client.get(f"/households/{hid}").text
+    assert "spouse of Els Wit" in html and "spouse of Bas Wit" in html
+    tail = html.split("Members without a relation to another member")[1].split("Add a member")[0]
+    assert "Bas Wit" not in tail
+
+
+def test_add_a_relation_with_qualifier_and_dates(client, world):
+    ids = world.ids
+    r = post(
+        client, "/relations",
+        {"person_id": ids["tim"], "predicate": "parent", "other_id": ids["yara"],
+         "qualifier": "step", "start_date": "2026-03-01"},
+    )  # fmt: skip
+    assert r.status_code == 303
+    html = client.get(f"/people/{ids['tim']}").text
+    assert "Yara Haddad" in html and "step" in html
+    # A relation between a person and itself is refused with a message.
+    r = post(
+        client,
+        "/relations",
+        {"person_id": ids["tim"], "predicate": "knows", "other_id": ids["tim"]},
+    )
+    assert r.status_code == 400 and "two different" in r.text
+
+
+def test_the_relation_form_adds_and_ends_a_partner(client, world):
+    pids = [
+        person_id_from(post(client, "/people/new", {"name": name, "labels": ""}))
+        for name in ("Rob Partnerman", "Lia Partnerman")
+    ]
+    page = client.get(f"/people/{pids[0]}").text
+    assert '<option value="partner">the partner of</option>' in page
+    r = post(
+        client, "/relations",
+        {"person_id": pids[0], "predicate": "partner", "other_id": pids[1],
+         "start_date": "2024-01-01"},
+    )  # fmt: skip
+    assert r.status_code == 303
+    for me, other in ((pids[0], "Lia Partnerman"), (pids[1], "Rob Partnerman")):
+        html = client.get(f"/people/{me}").text
+        assert "partner of" in html and other in html
+    # The partner is a plain relation: no step-parent or in-law block appears.
+    assert "Step-parents" not in client.get(f"/people/{pids[0]}").text
+    html = client.get(f"/people/{pids[0]}").text
+    rel_id = re.search(r"/relations/([0-9a-f-]+)/end", html).group(1)
+    r = post(client, f"/relations/{rel_id}/end", {"end_date": "2025-01-01"})
+    assert r.status_code == 303
+    assert "until 2025-01-01" in client.get(f"/people/{pids[0]}").text
+
+
+def test_the_relation_form_adds_a_friend(client, world):
+    ids = world.ids
+    page = client.get(f"/people/{ids['karin']}").text
+    assert '<option value="friend">a friend of</option>' in page
+    r = post(
+        client, "/relations",
+        {"person_id": ids["karin"], "predicate": "friend", "other_id": ids["sophie"]},
+    )  # fmt: skip
+    assert r.status_code == 303, r.text
+    html = client.get(f"/people/{ids['karin']}").text
+    assert "Sophie Peters" in html and "friend" in html
+
+
+def test_the_relation_edit_form_switches_to_a_friend(client, world):
+    ids = world.ids
+    r = post(
+        client, "/relations",
+        {"person_id": ids["finn"], "predicate": "knows", "other_id": ids["lars"]},
+    )  # fmt: skip
+    assert r.status_code == 303, r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rid = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'knows'"
+            " AND %s IN (subject_id, object_id) AND %s IN (subject_id, object_id)",
+            (ids["finn"], ids["lars"]),
+        ).fetchone()["id"]
+    form = client.get(f"/relations/{rid}/edit").text
+    assert '<option value="knows" selected>acquaintance</option>' in form
+    r = post(client, f"/relations/{rid}/edit", {"predicate": "friend", "role": ""})
+    assert r.status_code == 303, r.text
+    assert (
+        '<option value="friend" selected>friend</option>'
+        in client.get(f"/relations/{rid}/edit").text
+    )
+    # A parent link has no type select.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        parent = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'parent' LIMIT 1"
+        ).fetchone()["id"]
+    assert 'name="predicate"' not in client.get(f"/relations/{parent}/edit").text
+
+
+def test_unsafe_next_is_ignored(client, world):
+    ids = world.ids
+    r = post(
+        client, "/relations",
+        {"person_id": ids["anna"], "predicate": "knows", "other_id": ids["lars"],
+         "next": "//evil.example/x"},
+    )  # fmt: skip
+    assert r.headers["location"].startswith(f"/people/{ids['anna']}")
+
+
+def test_a_read_only_key_cannot_write(pool, world):
+    ro = make_client(pool, DEV_KEYS["cos-bot"])
+    r = post(ro, "/people/new", {"name": "Nee", "labels": ""})
+    assert r.status_code == 400 and "read access only" in r.text
+    assert "Add a person" not in ro.get("/").text
+
+
+# --- vCard import ------------------------------------------------------------------------
+
+
+def upload(client, data: bytes):
+    return post(client, "/import", {}, files={"file": ("contacts.vcf", data, "text/vcard")})
+
+
+def test_import_preview_and_confirm(client, world):
+    from pathlib import Path
+
+    data = (Path(__file__).parent / "samples" / "google.vcf").read_bytes()
+    before = count(world, "entities")
+    r = upload(client, data)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"])
+    assert "Pieter van Dijk" in page.text and "Fatima El Amrani" in page.text
+    assert "Not imported" in page.text and "NOTE" in page.text
+    assert "the import makes a new household" in page.text
+    assert count(world, "entities") == before  # the preview writes nothing
+    token_ = r.headers["location"].rsplit("/", 1)[-1]
+    r = post(
+        client, f"/import/{token_}/confirm",
+        {"action_0": "create", "address_0": "1", "action_1": "skip", "labels": ""},
+    )  # fmt: skip
+    assert r.status_code == 200 and "1 card written" in r.text
+    assert " ," not in r.text and "new person, new household" in r.text
+    assert "Pieter van Dijk" in client.get("/?q=Pieter").text
+    assert "Fatima El Amrani" not in client.get("/?q=Fatima").text
+    # The token works one time.
+    again = post(client, f"/import/{token_}/confirm", {"action_0": "create"})
+    assert again.status_code == 404 and "expired" in again.text
+    # A second preview of the same file finds the stored person.
+    r = upload(client, data)
+    assert "similar name" in client.get(r.headers["location"]).text
+
+
+def test_import_bad_files(client):
+    assert upload(client, b"").status_code == 400
+    assert "no vCard cards" in upload(client, b"hello").text
+    r = upload(client, b"x" * (7 * 1024 * 1024))
+    assert r.status_code == 413
+    assert client.get("/import/unknown-token").status_code == 404
+
+
+def test_import_preview_has_no_link_for_a_non_link_social_value(client):
+    data = (
+        b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Proef Persoon\r\n"
+        b"X-SOCIALPROFILE;type=linkedin;u-user=p:javascript:alert(1)\r\n"
+        b"END:VCARD\r\n"
+    )
+    r = upload(client, data)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"]).text
+    # The value is not a profile and has no link. The field is in the not-imported list.
+    assert "javascript:alert(1)" not in page
+    assert "X-SOCIALPROFILE" in page
+
+
+# --- no key ------------------------------------------------------------------------------
+
+
+def test_no_key_and_a_disabled_key_show_the_help_page(pool, world):
+    for key in (None, "ps_not_a_key"):
+        r = make_client(pool, key).get("/")
+        assert r.status_code == 503 and "keys add" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        keys.add_label(conn, "tmp")
+        k = keys.add_key(conn, "temp-ui", "read", ["tmp"], [])
+        conn.commit()
+    assert make_client(pool, k).get("/").status_code == 200
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        keys.disable_key(conn, "temp-ui")
+        conn.commit()
+    assert make_client(pool, k).get("/").status_code == 503
+
+
+# --- browser safety ----------------------------------------------------------------------
+
+
+def test_host_header_check(client):
+    for host in ("evil.example", "127.0.0.1:9999", "127.0.0.1", "localhost:8090.evil.example", ""):
+        assert client.get("/", headers={"Host": host}).status_code == 400, host
+        # A POST with a bad Host is refused before any other check.
+        assert client.post("/people/new", headers={"Host": host}).status_code == 400, host
+    assert client.get("/", headers={"Host": "localhost:8090"}).status_code == 200
+    assert client.get("/", headers={"Host": "LOCALHOST:8090"}).status_code == 200
+
+
+def test_origin_check(client):
+    t = token(client)
+    data = {"csrf_token": t, "name": "Via Evil", "labels": ""}
+    for headers in (
+        {},
+        {"Origin": "http://evil.example"},
+        {"Origin": "null"},
+        {"Origin": "http://127.0.0.1:8090.evil.example"},
+        {"Origin": "https://127.0.0.1:8090"},
+    ):
+        assert client.post("/people/new", data=data, headers=headers).status_code == 403, headers
+    ok = client.post("/people/new", data=data, headers={"Origin": ORIGIN})
+    assert ok.status_code == 303
+    cross = client.post(
+        "/people/new", data=data, headers={"Origin": ORIGIN, "Sec-Fetch-Site": "cross-site"}
+    )
+    assert cross.status_code == 403
+
+
+def test_csrf_token_check(pool, client):
+    good = token(client)
+    headers = {"Origin": ORIGIN}
+    body = {"name": "Via Csrf", "labels": ""}
+    assert client.post("/people/new", data=body, headers=headers).status_code == 403
+    assert (
+        client.post(
+            "/people/new", data={**body, "csrf_token": "x" * 64}, headers=headers
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post("/people/new", data={**body, "csrf_token": ""}, headers=headers).status_code
+        == 403
+    )
+    # A token that another process made does not work here.
+    other = make_client(pool, secret=b"0" * 32)
+    foreign = token(other)
+    assert (
+        client.post(
+            "/people/new", data={**body, "csrf_token": foreign}, headers=headers
+        ).status_code
+        == 403
+    )
+    # A good token without the cookie does not work.
+    fresh = make_client(pool)
+    assert (
+        fresh.post("/people/new", data={**body, "csrf_token": good}, headers=headers).status_code
+        == 403
+    )
+    assert (
+        client.post("/people/new", data={**body, "csrf_token": good}, headers=headers).status_code
+        == 303
+    )
+
+
+def test_every_post_route_checks_origin_and_token(client):
+    posts = [
+        r
+        for r in client.app.routes
+        if "POST" in (getattr(r, "methods", None) or ())  # type: ignore[attr-defined]
+    ]
+    assert len(posts) >= 9
+    t = token(client)
+    for route in posts:
+        assert getattr(route.endpoint, "requires_csrf", False), route.path
+        path = re.sub(r"\{[a-z]+\}", "x", route.path)
+        assert client.post(path, data={"csrf_token": t}).status_code == 403, path  # no Origin
+        r = client.post(path, data={}, headers={"Origin": ORIGIN})
+        assert r.status_code == 403, path  # no token
+
+
+def test_the_audience_of_the_code_note_is_set_in_the_web_app(client, world):
+    # A key made after the migration. It holds the daycare label only, so it sees the
+    # kindergarten but not the entry code (docs/plans/done/note-audiences-plan.md).
+    import uuid
+
+    from kenweave.scope import hash_key
+
+    key = f"k-{uuid.uuid4()}"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
+            " VALUES (%s, %s, 'read', NULL, %s::text[]) RETURNING id",
+            (key, hash_key(key), ["relations", "notes"]),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
+            (row["id"], world.ids["label:daycare"]),
+        )
+        conn.commit()
+        scope = authenticate(conn, key)
+        assert scope is not None
+        assert service.search_notes(conn, scope, about_id=world.ids["kindergarten"]) == []
+    # The web app sets the audience to the label the key holds.
+    r = post(
+        client,
+        f"/notes/{world.ids['note_code']}/audience",
+        data={"label_id": world.ids["label:daycare"]},
+    )
+    assert r.status_code == 303, r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, key)
+        assert scope is not None
+        notes = service.search_notes(conn, scope, about_id=world.ids["kindergarten"])
+    assert len(notes) == 1
+    assert "4417" in notes[0]["text"]
+
+
+def _selected_audience(html: str, note_id: str) -> list[str]:
+    """The selected options of the audience select of one note."""
+    form = re.search(rf'action="/notes/{note_id}/audience".*?</select>', html, re.S)
+    assert form, note_id
+    return re.findall(r'<option value="([^"]+)" selected>', form.group(0))
+
+
+def test_the_audience_select_starts_at_the_audience_of_the_note(client, world):
+    # The select once started at the first label of the list. A click on "Set the audience"
+    # without a choice then changed the audience, and the page hid the real one.
+    ids = world.ids
+    nid, place = ids["note_code"], ids["kindergarten"]
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        before = [
+            str(r["label_id"])
+            for r in conn.execute("SELECT label_id FROM entity_labels WHERE entity_id = %s", (nid,))
+        ]
+    assert len(before) == 1
+    other = ids["label:daycare"] if before[0] != ids["label:daycare"] else ids["label:family"]
+    try:
+        html = client.get(f"/households/{place}").text
+        assert _selected_audience(html, nid) == before
+        r = post(
+            client,
+            f"/notes/{nid}/audience",
+            data={"label_id": other, "next": f"/households/{place}"},
+        )
+        assert r.status_code == 303, r.text
+        page = client.get(r.headers["location"]).text
+        assert "The audience of the note is saved." in page
+        assert _selected_audience(page, nid) == [other]
+        # The person page shows the same audience for a note about the person.
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            about = conn.execute(
+                "SELECT nl.entity_id FROM note_links nl JOIN entities e ON e.id = nl.entity_id"
+                " WHERE nl.note_id = %s AND e.type = 'person' LIMIT 1",
+                (nid,),
+            ).fetchone()
+        if about:
+            person_page = client.get(f"/people/{about['entity_id']}").text
+            assert _selected_audience(person_page, nid) == [other]
+    finally:
+        # The module shares one database, so put the audience back for the other tests.
+        assert (
+            post(client, f"/notes/{nid}/audience", data={"label_id": before[0]}).status_code == 303
+        )
+
+
+def test_a_note_from_the_person_page_shows_the_message(client, world):
+    r = post(
+        client, f"/people/{world.ids['jan']}/notes", data={"text": "Likes tea.", "audience": ""}
+    )
+    assert r.status_code == 303, r.text
+    assert "The note is added." in client.get(r.headers["location"]).text
+
+
+def test_get_routes_never_write(client, world):
+    ids = world.ids
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rid = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'parent'"
+            " AND subject_id = %s AND object_id = %s",
+            (ids["jan"], ids["noa"]),
+        ).fetchone()["id"]
+    paths = [
+        "/", "/?q=Vos", "/people/new", f"/people/{ids['jan']}", f"/people/{ids['jan']}/edit",
+        "/households", "/households/new", f"/households/{ids['h_linden']}",
+        f"/households/{ids['h_linden']}/edit", "/import",
+        "/merge", f"/merge?keep={ids['jan']}&merge={ids['els']}",
+        "/places/new", f"/events/{ids['party']}", f"/relations/{rid}/edit",
+        # A GET that tries to act as a POST.
+        "/members?place_id=x", "/relations", "/relations/x/end?end_date=2026-01-01",
+    ]  # fmt: skip
+    before = {
+        t: count(world, t) for t in ("entities", "relations", "audit_log", "channels", "names")
+    }
+    for path in paths:
+        client.get(path)
+    assert {t: count(world, t) for t in before} == before
+    assert client.get("/relations").status_code == 405
+
+
+def test_response_headers(client, pool):
+    r = client.get("/")
+    csp = r.headers["content-security-policy"]
+    assert "default-src 'none'" in csp
+    assert "form-action 'self'" in csp
+    # Only scripts, styles, fonts and images of the app itself. No inline script or style.
+    for directive in ("style-src 'self'", "script-src 'self'", "font-src 'self'", "img-src 'self'"):
+        assert directive in csp
+    assert "unsafe-inline" not in csp
+    assert r.headers["x-frame-options"] == "DENY"
+    # "no-referrer" makes browsers send "Origin: null" on a form POST (Fetch standard),
+    # and then the Origin check refuses every form (found on a Linux server on 2026-11-17).
+    assert r.headers["referrer-policy"] == "same-origin"
+    assert r.headers["cache-control"] == "no-store"
+    # A fresh client gets the cookie on its first response.
+    fresh = make_client(pool).get("/")
+    assert "httponly" in fresh.headers["set-cookie"].lower()
+    assert "samesite=strict" in fresh.headers["set-cookie"].lower()
+    # The refusals have the headers too.
+    bad = TestClient(client.app, base_url="http://evil.example").get("/")
+    assert bad.status_code == 400 and "x-frame-options" in bad.headers
+
+
+def test_static_files_and_no_inline_script_or_style_in_pages(client):
+    for name in ("web.css", "design/tokens.css", "design/components.css"):
+        assert "text/css" in client.get(f"/static/{name}").headers["content-type"]
+    assert client.get("/static/design/theme.js").status_code == 200
+    assert client.get("/static/design/fonts/Inter-latin.woff2").status_code == 200
+    for path in ("/", "/people/new", "/import", "/households"):
+        html = client.get(path).text
+        # The CSP blocks inline script and inline style. A page has only <script src=...>.
+        assert "<script>" not in html
+        assert 'style="' not in html
+        assert 'onclick="' not in html
+        assert '<script src="/static/design/theme.js">' in html
+
+
+def test_household_country_list_code_and_error(client, world):
+    form = client.get("/households/new").text
+    assert (
+        '<datalist id="country-list">' in form and '<option value="Netherlands">NL</option>' in form
+    )
+    r = post(
+        client, "/households/new", {"street": "Grensweg 3", "city": "Aken", "country": "Duitsland"}
+    )
+    assert r.status_code == 303, r.text
+    hid = r.headers["location"].split("/")[2].split("?")[0]
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        props = conn.execute("SELECT properties FROM entities WHERE id = %s", (hid,)).fetchone()
+    assert props["properties"]["address"]["country"] == "DE"
+    assert "Germany" in client.get(f"/households/{hid}").text
+    # The edit form shows the name, not the code.
+    assert 'name="country" value="Germany"' in client.get(f"/households/{hid}/edit").text
+    bad = post(client, "/households/new", {"street": "Nergens 1", "country": "Atlantis"})
+    assert bad.status_code == 400 and "Unknown country" in bad.text and "country-list" in bad.text
+
+
+def test_each_derived_relation_has_a_title():
+    # v0.5.0 added two derived relations without a title, so a person page with an in-law
+    # failed with a KeyError.
+    from kenweave.derived import DERIVED_RELATIONS
+    from kenweave.web.app import DERIVED_TITLES
+
+    assert set(DERIVED_TITLES) == set(DERIVED_RELATIONS)
+
+
+def test_a_person_page_with_an_in_law_opens(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        a = service.create_person(conn, scope, name="Inlaw Anna")["person"]["id"]
+        b = service.create_person(conn, scope, name="Inlaw Bram")["person"]["id"]
+        c = service.create_person(conn, scope, name="Inlaw Cas")["person"]["id"]
+        service.add_relation(conn, scope, a, "sibling", b)
+        service.add_relation(conn, scope, b, "spouse", c)
+        conn.commit()
+    r = client.get(f"/people/{a}")
+    assert r.status_code == 200 and "Siblings-in-law" in r.text and "Inlaw Cas" in r.text
+
+
+def _names_of_the_page_row(html: str, title: str) -> list[str]:
+    """The names in the `title` row of the "Derived relations" of the person page."""
+    match = re.search(rf"<dt>{title}</dt>\s*<dd>(.*?)</dd>", html, re.S)
+    assert match, title
+    return re.findall(r"<a[^>]*>([^<]+)</a>", match.group(1))
+
+
+def test_the_person_page_shows_the_children_in_birth_order(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        parent = service.create_person(
+            conn, scope, name="Birthorder Pim", gender="male", birthday=dt.date(1980, 1, 1)
+        )["person"]["id"]
+        youngest = service.create_person(
+            conn, scope, name="Birthorder Wim", gender="male", birthday=dt.date(2010, 1, 1)
+        )["person"]["id"]
+        oldest = service.create_person(
+            conn, scope, name="Birthorder Annemiek", gender="female", birthday=dt.date(2000, 1, 1)
+        )["person"]["id"]
+        # The youngest is added first, so the order cannot be the creation order.
+        service.add_relation(conn, scope, parent, "parent", youngest)
+        service.add_relation(conn, scope, parent, "parent", oldest)
+        conn.commit()
+    html = client.get(f"/people/{parent}").text
+    # The children sit in the "Relations" table, as "parent of" rows, in birth order.
+    section = html[html.find("<h2>Relations</h2>") : html.find("<h2>Add a relation</h2>")]
+    names = re.findall(r'<td dir="auto"><a href="/people/[0-9a-f-]+">([^<]+)</a>', section)
+    assert names == ["Birthorder Annemiek", "Birthorder Wim"]
+
+
+def test_the_person_page_shows_the_grandin_law_rows(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        pim = service.create_person(
+            conn, scope, name="Grandin Pim", gender="male", birthday=dt.date(1960, 1, 1)
+        )["person"]["id"]
+        lot = service.create_person(
+            conn, scope, name="Grandin Lot", gender="female", birthday=dt.date(1990, 1, 1)
+        )["person"]["id"]
+        fien = service.create_person(
+            conn, scope, name="Grandin Fien", gender="female", birthday=dt.date(2018, 1, 1)
+        )["person"]["id"]
+        bram = service.create_person(
+            conn, scope, name="Grandin Bram", gender="male", birthday=dt.date(1991, 1, 1)
+        )["person"]["id"]
+        service.add_relation(conn, scope, pim, "parent", lot)
+        service.add_relation(conn, scope, lot, "parent", fien)
+        service.add_relation(conn, scope, fien, "spouse", bram)
+        conn.commit()
+    # Pim sees the spouse of his grandchild; Bram sees the grandparent of his spouse.
+    pim_page = client.get(f"/people/{pim}").text
+    assert _names_of_the_page_row(pim_page, "Grandchildren-in-law") == ["Grandin Bram"]
+    bram_page = client.get(f"/people/{bram}").text
+    assert _names_of_the_page_row(bram_page, "Grandparents-in-law") == ["Grandin Pim"]
+
+
+# --- the phase 1 data: notes, places, merge, events, relation edit ------------------------
+
+
+def test_person_page_shows_notes_and_the_leak_rule(client, pool, world):
+    ids = world.ids
+    html = client.get(f"/people/{ids['jan']}").text
+    assert "Jan prefers a call after 18:00." in html
+    assert "Jan met Dana at the summer party." in html  # the ui key sees Dana too
+    # the cos bot sees only the family. The note that also links Dana is hidden.
+    cos_bot = make_client(pool, DEV_KEYS["cos-bot"])
+    ahtml = cos_bot.get(f"/people/{ids['jan']}").text
+    assert "Jan prefers a call after 18:00." in ahtml
+    assert "Jan met Dana at the summer party." not in ahtml
+
+
+# --- the kind of each relation on the person page (the word and the pill) --------------------
+
+
+def test_the_relation_word_on_the_person_page(client, world):
+    ids = world.ids
+    # Yara is a member of the daycare. The word is "member of", never "member of of".
+    yara = client.get(f"/people/{ids['yara']}").text
+    assert "member of" in yara and "member of of" not in yara
+    # Jan is a parent and a child.
+    jan = client.get(f"/people/{ids['jan']}").text
+    assert "parent of" in jan and "child of" in jan
+
+
+def test_the_pill_shows_the_kind_of_the_other_end(client, pool, world):
+    ids = world.ids
+    # A place shows its category. A person gets no pill.
+    yara = client.get(f"/people/{ids['yara']}").text
+    assert '<span class="pill">daycare</span>' in yara  # member of the daycare
+    assert yara.count('<span class="pill">') == 1
+    jan = client.get(f"/people/{ids['jan']}").text
+    assert 'class="pill"' not in jan  # all the other ends are people
+    # A project shows "project". The ui key sees no project, so network_bot shows it.
+    network_bot = make_client(pool, DEV_KEYS["network-bot"])
+    qjan = network_bot.get(f"/people/{ids['jan']}").text
+    assert '<span class="pill">project</span>' in qjan
+    # An event shows "event".
+    dana = client.get(f"/people/{ids['dana']}").text
+    assert '<span class="pill">gym</span>' in dana  # member of the gym
+    assert '<span class="pill">event</span>' in dana  # met at the party
+    assert dana.count('<span class="pill">') == 2
+
+
+def test_a_hidden_place_on_the_person_page_has_no_name_and_no_pill(client, pool, world):
+    ids = world.ids
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        network_bot_scope = authenticate(conn, DEV_KEYS["network-bot"])
+        assert network_bot_scope is not None
+        place = service.set_place(conn, network_bot_scope, name="Secret Lab")["place"]["id"]
+        service.add_relation(conn, network_bot_scope, ids["jan"], "member_of", place, role="member")
+        conn.commit()
+    # The ui key sees Jan but not the place: no name and no pill.
+    jan = client.get(f"/people/{ids['jan']}").text
+    assert "Secret Lab" not in jan and 'class="pill"' not in jan
+    # the network bot sees the place, but it has no category, so its row has no pill either.
+    network_bot = make_client(pool, DEV_KEYS["network-bot"])
+    qjan = network_bot.get(f"/people/{ids['jan']}").text
+    assert "Secret Lab" in qjan
+    assert qjan.count('<span class="pill">') == 1  # the project only
+
+
+def test_note_delete_redirects_and_writes_the_full_copy_to_the_audit(client, world):
+    ids = world.ids
+    r = post(client, f"/notes/{ids['note_jan']}/delete", {"next": f"/people/{ids['jan']}"})
+    assert r.headers["location"] == f"/people/{ids['jan']}?done=deleted"
+    assert "Jan prefers a call after 18:00." not in client.get(f"/people/{ids['jan']}").text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT old_values FROM audit_log WHERE tool = 'delete_note' AND target_type = 'entity'"
+            " AND target_id = %s",
+            (ids["note_jan"],),
+        ).fetchone()
+    assert row["old_values"]["text"] == "Jan prefers a call after 18:00."
+
+
+def test_note_delete_hidden_and_unknown_look_the_same(client, pool, world):
+    ids = world.ids
+    # A write key that sees the family, not Dana. For it the note is hidden.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        k = keys.add_key(conn, "note-del", "write", ["family"], ["notes", "relations"], "family")
+        conn.commit()
+    writer = make_client(pool, k)
+    hidden = post(writer, f"/notes/{ids['note_both']}/delete", {"next": "/"})
+    unknown = post(writer, "/notes/00000000-0000-0000-0000-000000000000/delete", {"next": "/"})
+    message = '<p class="alert alert-error">No entity with this ID is visible to this key.</p>'
+    assert hidden.status_code == unknown.status_code == 404
+    assert message in hidden.text and message in unknown.text
+
+
+def test_place_page_shows_the_notes_of_the_place(client, pool, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        place = service.set_place(conn, scope, name="Note Gym", category="other")["place"]["id"]
+        dana = world.ids["dana"]
+        service.add_note(conn, scope, "The gym opens at 07:00.", linked_ids=[place])
+        service.add_note(conn, scope, "Dana trains here.", linked_ids=[place, dana])
+        conn.commit()
+    html = client.get(f"/households/{place}").text
+    assert "The gym opens at 07:00." in html and "Dana trains here." in html
+    assert f'name="next" value="/households/{place}"' in html
+    # A key that cannot see Dana does not see the note that links her (the note rule).
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        k = keys.add_key(conn, "place-notes", "read", ["family"], ["notes", "relations"], "family")
+        conn.execute(
+            "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)"
+            " ON CONFLICT DO NOTHING",
+            (place, world.ids["label:family"]),
+        )
+        conn.commit()
+    other = make_client(pool, k).get(f"/households/{place}").text
+    assert "The gym opens at 07:00." in other and "Dana trains here." not in other
+
+
+# --- the note form of a household or a place (v0.22.3) -----------------------------------
+
+
+def test_a_note_with_an_audience_on_a_household(client, world):
+    hid = world.ids["h_linden"]
+    r = post(
+        client,
+        f"/households/{hid}/notes",
+        {"text": "The gate code is 1234.", "audience": "daycare"},
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/households/{hid}?done=note_added"
+    html = client.get(f"/households/{hid}").text
+    assert "The gate code is 1234." in html
+    assert "Audience: daycare" in html
+
+
+def test_a_note_without_an_audience_gets_the_default_label(client, world):
+    hid = world.ids["h_linden"]
+    text = "The garage is on the right."
+    r = post(client, f"/households/{hid}/notes", {"text": text})
+    assert r.status_code == 303, r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT n.entity_id FROM notes n"
+            " JOIN note_links nl ON nl.note_id = n.entity_id"
+            " WHERE nl.entity_id = %s AND n.text = %s",
+            (hid, text),
+        ).fetchone()
+        labels = [
+            r["display_name"]
+            for r in conn.execute(
+                "SELECT l.display_name FROM entity_labels el"
+                " JOIN entities l ON l.id = el.label_id"
+                " WHERE el.entity_id = %s AND l.type = 'label'",
+                (row["entity_id"],),
+            )
+        ]
+    assert labels == ["family"]  # the default label of the ui key
+
+
+def test_a_note_with_an_audience_the_key_does_not_hold(client, world):
+    hid = world.ids["h_linden"]
+    before = count(world, "notes")
+    r = post(client, f"/households/{hid}/notes", {"text": "No write.", "audience": "work"})
+    assert r.status_code == 404, r.text
+    assert "not a label of this key" in r.text
+    assert count(world, "notes") == before
+
+
+def test_a_read_only_key_gets_no_note_form_and_no_write(pool, world):
+    hid = world.ids["h_linden"]
+    cos_bot = make_client(pool, DEV_KEYS["cos-bot"])
+    html = cos_bot.get(f"/households/{hid}").text
+    assert "Notes" in html  # cos_bot holds the field group notes
+    assert f'/households/{hid}/notes"' not in html  # no form to add a note
+    r = post(cos_bot, f"/households/{hid}/notes", {"text": "No write."})
+    assert r.status_code == 400 and "This key has read access only." in r.text
+
+
+def test_place_note_add_hidden_and_unknown_look_the_same(pool, world):
+    network_bot = make_client(pool, DEV_KEYS["network-bot"])
+    hidden = post(network_bot, f"/households/{world.ids['h_linden']}/notes", {"text": "No write."})
+    unknown = post(
+        network_bot, "/households/00000000-0000-0000-0000-000000000000/notes", {"text": "No write."}
+    )
+    message = '<p class="alert alert-error">No entity with this ID is visible to this key.</p>'
+    assert hidden.status_code == unknown.status_code == 404
+    assert message in hidden.text and message in unknown.text
+
+
+def test_a_household_note_writes_an_audit_row(client, world):
+    hid = world.ids["h_linden"]
+    text = "The audit check note."
+    r = post(client, f"/households/{hid}/notes", {"text": text})
+    assert r.status_code == 303, r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT k.name FROM audit_log a JOIN keys k ON k.id = a.key_id"
+            " WHERE a.tool = 'add_note' AND a.target_type = 'entity' AND a.target_id IN"
+            " (SELECT n.entity_id FROM notes n"
+            "  JOIN note_links nl ON nl.note_id = n.entity_id"
+            "  WHERE nl.entity_id = %s AND n.text = %s)",
+            (hid, text),
+        ).fetchone()
+    assert row is not None and row["name"] == "ui"
+
+
+def test_person_page_has_the_end_button_and_no_events(client, world):
+    ids = world.ids
+    html = client.get(f"/people/{ids['daan']}").text
+    assert "End…" in html  # the open relations get a single End… button, not a date field
+    assert "No events." in html
+
+
+def test_event_page(client, pool, world):
+    ids = world.ids
+    html = client.get(f"/events/{ids['party']}").text
+    assert "Daycare summer party 2026" in html and "2026-06-20" in html
+    missing = client.get("/events/00000000-0000-0000-0000-000000000000")
+    # The leak key sees no event, because the party is labeled daycare.
+    leak = make_client(pool, DEV_KEYS["leak"]).get(f"/events/{ids['party']}")
+    assert missing.status_code == leak.status_code == 404
+
+
+def test_add_an_event_from_the_person_page(client, world):
+    ids = world.ids
+    r = post(
+        client,
+        "/events",
+        {
+            "name": "Verjaardag", "date": "2026-12-01", "place": ids["h_linden"],
+            "people": [ids["jan"], ids["noa"]], "next": f"/people/{ids['jan']}",
+        },
+    )  # fmt: skip
+    assert r.status_code == 303 and r.headers["location"] == f"/people/{ids['jan']}?done=created"
+    html = client.get(f"/people/{ids['jan']}").text
+    eid = re.search(r'href="/events/([0-9a-f-]+)">Verjaardag', html).group(1)
+    epage = client.get(f"/events/{eid}").text
+    assert "2026-12-01" in epage and "Noa Vos" in epage
+    # The same name and date gives the same event, not a copy.
+    before = count(world, "entities")
+    r = post(client, "/events", {"name": "Verjaardag", "date": "2026-12-01", "next": "/"})
+    assert r.status_code == 303 and count(world, "entities") == before
+    # An empty name is refused.
+    assert post(client, "/events", {"name": "", "next": "/"}).status_code == 400
+
+
+def test_place_new(client, world):
+    assert "/places/new" in client.get("/households").text
+    # The form has a category select, and the list of words.
+    form = client.get("/places/new").text
+    assert 'name="category"' in form and "kindergarten" in form
+    assert '<option value="household">' not in form  # a household is made in the household form
+    # A place with an address.
+    r = post(
+        client,
+        "/places/new",
+        {
+            "category": "school",
+            "name": "De School",
+            "street": "School Street 1",
+            "city": "Utrecht",
+            "country": "Netherlands",
+        },
+    )
+    assert r.status_code == 303
+    html = client.get(r.headers["location"]).text
+    assert "De School" in html and "School Street 1" in html and "Utrecht" in html
+    # A place without an address.
+    r = post(client, "/places/new", {"category": "sports_club", "name": "Swim Club"})
+    assert r.status_code == 303
+    assert "sports_club" in client.get(r.headers["location"]).text
+    # A household is a category of the place (v0.21.0, B1), so the form accepts it.
+    r = post(client, "/places/new", {"category": "household", "name": "The Unit"})
+    assert r.status_code == 303
+    assert "The Unit" in client.get(r.headers["location"]).text
+    # An unknown word is refused with the list of words. The template escapes the
+    # apostrophes, so the check uses a part without them.
+    r = post(client, "/places/new", {"category": "zoo", "name": "Nope"})
+    assert r.status_code == 400 and "is not in the list" in r.text
+    # A place without a name and an address is refused.
+    assert post(client, "/places/new", {"name": ""}).status_code == 400
+    # A country name becomes the code, as in the household form.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT properties FROM entities WHERE type = 'place' AND display_name = 'De School'"
+        ).fetchone()
+    assert row["properties"]["address"]["country"] == "NL"
+
+
+def test_place_edit_and_member_with_role(client, world):
+    ids = world.ids
+    # The edit page of a place has a category select and address fields.
+    form = client.get(f"/households/{ids['gym']}/edit").text
+    assert 'value="Fit Gym"' in form and 'name="category"' in form and 'value="gym"' in form
+    r = post(client, f"/households/{ids['gym']}/edit", {"name": "The Gym"})
+    assert r.status_code == 303
+    html = client.get(r.headers["location"]).text
+    assert "The Gym" in html and "member of" in html  # Dana, trainer
+    # A new member with a role.
+    pid = person_id_from(post(client, "/people/new", {"name": "Clublid", "labels": ""}))
+    r = post(
+        client,
+        "/members",
+        {"place_id": ids["gym"], "person_id": pid, "predicate": "member_of",
+         "role": "swimmer", "next": f"/households/{ids['gym']}"},
+    )  # fmt: skip
+    assert r.headers["location"] == f"/households/{ids['gym']}?done=added"
+    assert "swimmer" in client.get(f"/households/{ids['gym']}").text
+    # A role on a lives_at link is refused.
+    hid = person_id_from(post(client, "/households/new", {"street": "Kerkweg 2", "city": "Zeist"}))
+    r = post(client, "/members", {"place_id": hid, "person_id": pid, "role": "bewoner"})
+    assert r.status_code == 400 and "member_of" in r.text
+
+
+# --- projects ----------------------------------------------------------------------------
+
+
+def network_bot_client(pool) -> TestClient:
+    return make_client(pool, key=DEV_KEYS["network-bot"])
+
+
+def test_the_menu_names_the_projects(client):
+    assert 'href="/projects"' in client.get("/").text
+    assert ">Projects<" in client.get("/").text
+
+
+def test_the_projects_list_shows_the_seeded_project(pool, world):
+    q = network_bot_client(pool)
+    html = q.get("/projects").text
+    assert "Harbor Bridge" in html
+    assert f"/projects/{world.ids['project_harbor']}" in html
+    assert "active" in html
+    # The network_bot key holds the label work. It sees the project, and it sees jan,
+    # who has the label work. Dana and Sophie do not have the label, so they
+    # are absent from the list, and the count is one.
+    assert "1 member" in html
+    assert "Dana" not in html
+    # A key that does not hold the label work sees no project.
+    ui_html = make_client(pool).get("/projects").text
+    assert "Harbor Bridge" not in ui_html
+    assert "No projects yet." in ui_html
+
+
+def test_project_new_form_and_create(pool, world):
+    q = network_bot_client(pool)
+    form = q.get("/projects/new").text
+    assert 'name="name"' in form and 'name="description"' in form
+    assert 'name="status"' in form and 'value="active"' in form
+    # The links rows are present, and the form is without JavaScript.
+    assert 'name="link_site_0"' in form and 'name="link_url_0"' in form
+    assert "<script>" not in form  # the only script is theme.js, with src
+    r = post(
+        q,
+        "/projects/new",
+        {
+            "name": "Lighthouse Plan",
+            "description": "A plan for the lighthouse.",
+            "status": "active",
+            "link_site_0": "website",
+            "link_url_0": "https://lighthouse.example.org",
+        },
+    )
+    assert r.status_code == 303
+    pid = person_id_from(r)
+    html = q.get(f"/projects/{pid}").text
+    assert "Lighthouse Plan" in html
+    assert "A plan for the lighthouse." in html
+    assert "lighthouse.example.org" in html
+    # A repeated name is refused, and the form keeps the input.
+    r = post(q, "/projects/new", {"name": "Lighthouse Plan"})
+    assert r.status_code == 400 and "Lighthouse Plan" in r.text
+    # A name is needed.
+    assert post(q, "/projects/new", {"name": ""}).status_code == 400
+    # The new project is visible in the list now.
+    assert "Lighthouse Plan" in q.get("/projects").text
+
+
+def test_project_page_shows_the_members(pool, world):
+    q = network_bot_client(pool)
+    pid = world.ids["project_harbor"]
+    html = q.get(f"/projects/{pid}").text
+    assert "Harbor Bridge" in html
+    assert "A planning tool for the harbor club" in html
+    assert "harbor-bridge.example.org" in html
+    # Jan is a member with the role founder. Dana and Sophie are hidden from
+    # the network_bot key, because they do not have the label work.
+    assert "Jan Vos" in html and "founder" in html
+    assert "Dana Haddad" not in html
+    assert "Sophie Peters" not in html
+    # The add-member form posts to the existing /members route with the
+    # predicate member_of as a hidden field.
+    assert 'name="predicate" value="member_of"' in html
+    assert f'name="place_id" value="{pid}"' in html
+    assert 'action="/members"' in html
+
+
+def test_project_edit_form_and_save(pool, world):
+    q = network_bot_client(pool)
+    pid = world.ids["project_harbor"]
+    form = q.get(f"/projects/{pid}/edit").text
+    assert 'value="Harbor Bridge"' in form
+    assert ">A planning tool for the harbor club</textarea>" in form
+    r = post(
+        q,
+        f"/projects/{pid}/edit",
+        {
+            "name": "Harbor Bridge Two",
+            "description": "A new goal.",
+            "status": "paused",
+        },
+    )
+    assert r.status_code == 303
+    html = q.get(f"/projects/{pid}").text
+    assert "Harbor Bridge Two" in html
+    assert "A new goal." in html
+    assert "paused" in html
+    # An empty description clears it.
+    r = post(
+        q,
+        f"/projects/{pid}/edit",
+        {"name": "Harbor Bridge Two", "description": "", "status": "ended"},
+    )
+    assert r.status_code == 303
+    html = q.get(f"/projects/{pid}").text
+    assert "A new goal." not in html
+    assert "ended" in html
+
+
+def test_the_person_page_links_the_project_to_the_project_page(pool, world):
+    q = network_bot_client(pool)
+    # Jan has the label work, so the network_bot key sees him, and it sees the
+    # project. The member_of link to the project points to /projects/{pid}.
+    html = q.get(f"/people/{world.ids['jan']}").text
+    assert f"/projects/{world.ids['project_harbor']}" in html
+    assert "Harbor Bridge" in html
+    # The ui key sees Jan but not the project, so the link is absent.
+    ui_html = make_client(pool).get(f"/people/{world.ids['jan']}").text
+    assert f"/projects/{world.ids['project_harbor']}" not in ui_html
+
+
+def test_the_hidden_project_page_is_a_404(pool, world):
+    # The ui key does not hold the label work, so the project page gives
+    # not_found, the same as an unknown ID.
+    ui = make_client(pool)
+    assert ui.get(f"/projects/{world.ids['project_harbor']}").status_code == 404
+    unknown = "00000000-0000-0000-0000-000000000000"
+    assert ui.get(f"/projects/{unknown}").status_code == 404
+
+
+def test_the_categories_page_lists_the_words_and_adds_one(client, world):
+    assert "/vocabulary" in client.get("/households").text
+    html = client.get("/vocabulary/place_category").text
+    for word in ("daycare", "kindergarten", "hospital", "dentist", "university", "workplace"):
+        assert f"<code>{word}</code>" in html
+    r = post(client, "/categories", {"category": "archery_club"})
+    assert r.status_code == 303 and r.headers["location"] == "/vocabulary/place_category?done=saved"
+    assert "<code>archery_club</code>" in client.get("/vocabulary/place_category").text
+    # The new word is a choice in the place form now.
+    assert 'value="archery_club"' in client.get("/places/new").text
+    # The new word gets an audit row.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT target_type, target_id, new_values FROM audit_log WHERE tool = 'add_category'"
+        ).fetchone()
+        term = conn.execute(
+            "SELECT t.id FROM vocabulary_terms t JOIN vocabulary_schemes s"
+            " ON s.id = t.scheme_id AND s.code = 'place_category' WHERE t.code = 'archery_club'"
+        ).fetchone()
+    assert (
+        row["target_type"] == "vocab_term"
+        and row["target_id"] == term["id"]
+        and row["new_values"] == {"code": "archery_club"}
+    )
+
+
+def test_the_categories_page_refuses_a_bad_word_and_keeps_the_input(client):
+    r = post(client, "/categories", {"category": "archery club"})
+    assert r.status_code == 400
+    assert 'value="archery club"' in r.text  # the input stays in the form
+    assert "A category is a word in lower case" in r.text
+    r = post(client, "/categories", {"category": "gym"})  # the word is in the list
+    assert r.status_code == 400 and "is in the list" in r.text
+
+
+def test_relation_edit_page_and_save(client, world):
+    ids = world.ids
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rid = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'parent'"
+            " AND subject_id = %s AND object_id = %s",
+            (ids["jan"], ids["noa"]),
+        ).fetchone()["id"]
+    form = client.get(f"/relations/{rid}/edit?next=/people/{ids['jan']}").text
+    assert "biological" in form and 'value="2012' not in form  # the relation has no start date
+    r = post(
+        client,
+        f"/relations/{rid}/edit",
+        {"start_date": "2012-01-01", "end_date": "", "qualifier": "step",
+         "next": f"/people/{ids['jan']}"},
+    )  # fmt: skip
+    assert r.headers["location"] == f"/people/{ids['jan']}?done=saved"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rel = conn.execute("SELECT * FROM relations WHERE id = %s", (rid,)).fetchone()
+        audit = conn.execute(
+            "SELECT old_values, new_values FROM audit_log"
+            " WHERE tool = 'update_relation' AND target_id = %s ORDER BY id DESC",
+            (rid,),
+        ).fetchone()
+    assert rel["start_date"].isoformat() == "2012-01-01" and rel["qualifier"] == "step"
+    assert audit["old_values"] == {"start_date": None, "qualifier": "biological"}
+    assert audit["new_values"] == {"start_date": "2012-01-01", "qualifier": "step"}
+    # The edit page of the gym link shows the role, and the date clears again.
+    post(client, f"/relations/{rid}/edit", {"start_date": "", "qualifier": "", "next": "/"})
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rel = conn.execute("SELECT * FROM relations WHERE id = %s", (rid,)).fetchone()
+    assert rel["start_date"] is None and rel["qualifier"] is None
+    # An empty end date clears the end date of the ended Els-Tim relation.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        ended = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'spouse' AND end_date IS NOT NULL LIMIT 1"
+        ).fetchone()["id"]
+    post(client, f"/relations/{ended}/edit", {"start_date": "2010-04-24", "end_date": ""})
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rel = conn.execute("SELECT * FROM relations WHERE id = %s", (ended,)).fetchone()
+    assert rel["end_date"] is None
+
+
+def test_relation_edit_leak_rules(client, pool, world):
+    ids = world.ids
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rid = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'parent'"
+            " AND subject_id = %s AND object_id = %s",
+            (ids["jan"], ids["noa"]),
+        ).fetchone()["id"]
+    unknown = "00000000-0000-0000-0000-000000000000"
+    # The leak key does not see Jan. The relation looks unknown, as the unknown ID.
+    leak = make_client(pool, DEV_KEYS["leak"])
+    hidden = leak.get(f"/relations/{rid}/edit")
+    missing = leak.get(f"/relations/{unknown}/edit")
+    message = '<p class="alert alert-error">No entity with this ID is visible to this key.</p>'
+    assert hidden.status_code == missing.status_code == 404
+    assert message in hidden.text and message in missing.text
+    # A read-only key can open the page but not save.
+    cos_bot = make_client(pool, DEV_KEYS["cos-bot"])
+    assert cos_bot.get(f"/relations/{rid}/edit").status_code == 200
+    r = post(cos_bot, f"/relations/{rid}/edit", {"start_date": "2012-01-01", "next": "/"})
+    assert r.status_code == 400 and "read access only" in r.text
+
+
+def test_merge_preview_and_merge(client, world):
+    a = person_id_from(
+        post(
+            client,
+            "/people/new",
+            {"name": "Dubbel Person", "gender": "male", "birthday": "1970-01-01", "labels": ""},
+        )
+    )
+    b = person_id_from(
+        post(
+            client,
+            "/people/new",
+            {"name": "Dubbel Persoon", "gender": "female", "birthday": "1971-01-01", "labels": ""},
+        )
+    )
+    page = client.get(f"/merge?keep={a}&merge={b}").text
+    for field in ("name", "gender", "birthday"):
+        assert f"resolve_{field}" in page
+    # Without a choice for each field, the page shows the error and keeps the choices.
+    r = post(client, "/merge", {"keep_id": a, "merge_id": b})
+    assert r.status_code == 400 and "Choose a value" in r.text
+    # The same two IDs give a message, not a merge.
+    r = post(client, "/merge", {"keep_id": a, "merge_id": a})
+    assert r.status_code == 400
+    r = post(
+        client,
+        "/merge",
+        {"keep_id": a, "merge_id": b, "resolve_name": "keep", "resolve_gender": "merge",
+         "resolve_birthday": "keep"},
+    )  # fmt: skip
+    assert r.status_code == 303 and r.headers["location"] == f"/people/{a}?done=merged"
+    html = client.get(f"/people/{a}").text
+    assert "Dubbel Persoon" in html  # the name that loses becomes a nickname
+    assert client.get(f"/people/{b}").status_code == 404
+
+
+def test_merge_preview_needs_all_field_groups(client, pool, world):
+    ids = world.ids
+    cos_bot = make_client(pool, DEV_KEYS["cos-bot"])
+    r = cos_bot.get(f"/merge?keep={ids['jan']}&merge={ids['els']}")
+    assert r.status_code == 400
+
+
+def test_the_households_index_shows_the_places(client, world):
+    html = client.get("/households").text
+    assert "Fit Gym" in html or "The Gym" in html  # an organization is a place too
+
+
+def test_the_alias_form_has_a_language_list_and_the_page_shows_the_name(client):
+    form = client.get("/people/new").text
+    assert '<select name="alias_lang_0"' in form
+    # The common languages come first, then the others by English name.
+    assert form.index('value="he"') < form.index('value="nl"') < form.index('value="en"')
+    assert form.index('value="en"') < form.index('value="af"')
+    assert "Hebrew (עברית)" in form
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', form)
+    pid = person_id_from(
+        post(
+            client,
+            "/people/new",
+            {
+                "name": "Taal Vos",
+                "labels": labels[0],
+                "alias_name_0": "Tali",
+                "alias_kind_0": "nickname",
+                "alias_lang_0": "he",
+            },
+        )  # fmt: skip
+    )
+    html = client.get(f"/people/{pid}").text
+    assert '<span title="he">Hebrew</span>' in html
+    edit = client.get(f"/people/{pid}/edit").text
+    assert re.search(r'<option value="he" dir="auto" selected>', edit)
+
+
+def test_a_wrong_language_shows_the_form_again_with_the_message(client):
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', client.get("/people/new").text)
+    r = post(
+        client, "/people/new",
+        {"name": "Fout Vos", "labels": labels[0], "alias_name_0": "Foutje",
+         "alias_kind_0": "nickname", "alias_lang_0": "xx"},
+    )  # fmt: skip
+    assert r.status_code == 400 and "is not a known language" in r.text
+
+
+# --- the web batch (docs/plans/done/web-batch-plan.md) ------------------------------------------
+
+
+def test_the_menu_names_the_places(client):
+    assert "Households and places" in client.get("/").text
+
+
+def test_the_person_page_shows_the_near_people_and_a_name_search(client, world):
+    ids = world.ids
+    html = client.get(f"/people/{ids['jan']}").text
+    for name in ("Sanne Mulder", "Noa Vos", "Daan Vos", "Finn Peters"):
+        assert name in html
+    # A search replaces the near people with the matches.
+    found = client.get(f"/people/{ids['jan']}?near=Haddad").text
+    assert "Dana Haddad" in found and "Show the near people" in found
+    # A search without a match.
+    none = client.get(f"/people/{ids['jan']}?near=Zzz").text
+    assert "No people found." in none
+
+
+def _member_options(html: str) -> list[tuple[str, bool]]:
+    """The options of the member select of a place page: (person ID, selected)."""
+    form = re.search(r'action="/members".*?</select>', html, re.S)
+    assert form
+    return [
+        (m.group(1), bool(m.group(2)))
+        for m in re.finditer(r'<option value="([^"]+)"( selected)?>', form.group(0))
+    ]
+
+
+def test_the_place_page_offers_the_people_near_the_members(client, world):
+    ids = world.ids
+    html = client.get(f"/households/{ids['daycare']}").text
+    # The members are in the member table, not in the select of the add form.
+    assert "Yara Haddad" in html and "Daan Vos" in html
+    offered = {pid for pid, _ in _member_options(html)}
+    assert ids["yara"] not in offered and ids["daan"] not in offered
+    # The parents of the pupils and a housemate of a pupil.
+    assert {ids["jan"], ids["sanne"], ids["dana"], ids["noa"]} <= offered
+
+
+def test_the_place_search_says_what_it_found(client, world):
+    # Two people of its own, so the counts do not depend on the other tests of the module.
+    ids = world.ids
+    made = {}
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        for name in ("Quillon Amberly", "Quillon Birchwood"):
+            pid = conn.execute(
+                "INSERT INTO entities (type, display_name) VALUES ('person', %s) RETURNING id",
+                (name,),
+            ).fetchone()["id"]
+            conn.execute(
+                "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
+                (pid, ids["label:daycare"]),
+            )
+            made[name] = str(pid)
+        conn.commit()
+    two = client.get(f"/households/{ids['daycare']}?near=Quillon").text
+    assert "2 people found. Choose in the list below." in two
+    assert not any(sel for _, sel in _member_options(two))
+    one = client.get(f"/households/{ids['daycare']}?near=Amberly").text
+    assert "1 person found. Choose in the list below." in one
+    # One match is selected at once.
+    assert _member_options(one) == [(made["Quillon Amberly"], True)]
+    none = client.get(f"/households/{ids['daycare']}?near=Zzz").text
+    assert "No person found." in none
+    assert _member_options(none) == []
+
+
+def test_a_place_without_members_asks_for_a_search(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        pid = conn.execute(
+            "INSERT INTO entities (type, display_name, properties)"
+            " VALUES ('place', 'Empty Pool', '{\"category\": \"gym\"}') RETURNING id"
+        ).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
+            (pid, world.ids["label:daycare"]),
+        )
+        conn.commit()
+    html = client.get(f"/households/{pid}").text
+    assert "No near people yet. Search a person to add." in html
+    assert _member_options(html) == []
+
+
+def test_the_member_form_sends_the_link_as_text(client, world):
+    ids = world.ids
+    house = client.get(f"/households/{ids['h_linden']}").text
+    assert 'name="predicate" value="lives_at"' in house
+    place = client.get(f"/households/{ids['gym']}").text
+    assert 'name="predicate" value="member_of"' in place
+
+
+def test_the_household_form_keeps_the_unit_and_the_pages_show_it(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        out = service.create_household(
+            conn,
+            scope,
+            address={
+                "street": "Unit Lane 3",
+                "unit": "402",
+                "postal_code": "6531 AB",
+                "city": "Nijmegen",
+            },
+        )
+        conn.commit()
+        hid = out["place"]["id"]
+    assert "(unit 402)" in client.get(f"/households/{hid}").text
+    assert "(unit 402)" in client.get("/households").text
+    edit = client.get(f"/households/{hid}/edit").text
+    assert 'name="unit" value="402"' in edit
+
+
+def test_relation_delete_redirects_and_removes_the_row(client, world):
+    ids = world.ids
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rid = conn.execute(
+            "SELECT id FROM relations WHERE predicate = 'parent'"
+            " AND subject_id = %s AND object_id = %s",
+            (ids["jan"], ids["noa"]),
+        ).fetchone()["id"]
+    r = post(client, f"/relations/{rid}/delete", {"next": f"/people/{ids['jan']}"})
+    assert r.headers["location"] == f"/people/{ids['jan']}?done=deleted_relation"
+    page = client.get(f"/people/{ids['jan']}").text
+    # The stored child relation is gone from the Relations table. Noa still shows on the
+    # page: she is a step-child now (the derived row), because her other parent, Sanne,
+    # is the active spouse of Jan.
+    rows = re.findall(
+        r"<tr><td>(.*?)</td>\s*<td dir=\"auto\"><a href=\"/people/([0-9a-f-]+)\"", page
+    )
+    assert ("child of", ids["noa"]) not in rows
+    assert f'href="/people/{ids["noa"]}"' in page  # in the derived "Step-children" row
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT old_values FROM audit_log WHERE tool = 'delete_relation' AND target_id = %s",
+            (rid,),
+        ).fetchone()
+    assert row["old_values"]["predicate"] == "parent"
+    # Restore the row: this module's database keeps its state between tests.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        service.add_relation(conn, scope, ids["jan"], "parent", ids["noa"])
+        conn.commit()
+
+
+def test_place_delete_redirects_and_removes_the_place(client, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        hid = service.set_place(conn, scope, name="Old Hall", category="other")["place"]["id"]
+        conn.commit()
+    r = post(client, f"/households/{hid}/delete", {"next": "/households"})
+    assert r.headers["location"] == "/households?done=deleted_place"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert conn.execute("SELECT 1 FROM entities WHERE id = %s", (hid,)).fetchone() is None
+
+
+def test_place_delete_with_members_shows_the_error(client, world):
+    ids = world.ids
+    r = post(client, f"/households/{ids['daycare']}/delete", {"next": "/households"})
+    assert r.status_code == 400
+    assert "The place has links." in r.text and "Daan Vos" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert conn.execute("SELECT 1 FROM entities WHERE id = %s", (ids["daycare"],)).fetchone()
+
+
+# --- the admin pages for keys and labels (docs/plans/admin-pages-plan.md) -------------------
+
+
+def _count_label_entities(world, label) -> int:
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        return conn.execute(
+            "SELECT count(*) AS n FROM entity_labels el"
+            " JOIN entities x ON x.id = el.entity_id"
+            " WHERE el.label_id = %s AND x.type IN ('person', 'place', 'event', 'project')",
+            (world.ids[f"label:{label}"],),
+        ).fetchone()["n"]
+
+
+def test_admin_index_links_to_the_keys_page_and_the_labels_index(client):
+    html = client.get("/admin").text
+    assert '<a href="/keys">Keys</a>' in html
+    assert '<a href="/labels">Labels</a>' in html
+
+
+def test_keys_page_lists_the_keys_without_the_value_or_the_hash(pool):
+    html = make_client(pool).get("/keys").text
+    assert "<code>ui</code>" in html
+    assert "family" in html and "daycare" in html
+    assert "active" in html
+    assert "<th>Role</th>" in html
+    assert DEV_KEYS["ui"] not in html
+    assert hash_key(DEV_KEYS["ui"]) not in html
+    # Scope rule: network_bot holds only work, and the web key holds no work. The name of the
+    # label does not show, so the page does not say which labels exist (leak rule).
+    assert not re.search(r"\bwork\b", html)
+    assert "labels not visible to this key" in html
+
+
+def test_the_keys_list_has_no_forms_and_links_the_name(pool, monkeypatch):
+    # The list keeps only the Make-a-key form. The per-key forms moved to the page of
+    # the key, so the selects no longer cut their text off.
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    html = make_client(pool).get("/keys").text
+    assert "Make a key" in html
+    for action in (
+        "role",
+        "kind",
+        "person",
+        "grant",
+        "revoke",
+        "enable",
+        "disable",
+        "requester-key",
+    ):
+        assert f"/admin/keys/family-bot/{action}" not in html
+    assert "<th>Field groups</th>" not in html and "<th>Public key</th>" not in html
+    # The name links to the page of the key.
+    assert '<a href="/keys/family-bot"><code>family-bot</code></a>' in html
+
+
+def test_the_key_page_shows_each_card(pool, monkeypatch):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    html = c.get("/keys/family-bot").text
+    assert "<code>family-bot</code>" in html
+    assert '<a href="/keys">All the keys</a>' in html
+    # Role and kind: two selects with full text, and their forms.
+    assert "Role and kind" in html
+    role_select = re.search(r'<select class="select" id="role".*?</select>', html, re.DOTALL)
+    # family_bot has the kind agent: the role select offers member only, as the list did.
+    assert "member" in role_select.group(0) and "admin" not in role_select.group(0)
+    # ui has the kind person: the role select offers admin too.
+    ui_page = c.get("/keys/ui").text
+    role_select = re.search(r'<select class="select" id="role".*?</select>', ui_page, re.DOTALL)
+    assert "admin" in role_select.group(0)
+    kind_select = re.search(r'<select class="select" id="kind".*?</select>', html, re.DOTALL)
+    assert "agent" in kind_select.group(0) and "person" in kind_select.group(0)
+    assert "/admin/keys/family-bot/role" in html and "/admin/keys/family-bot/kind" in html
+    # Person: the select with the keep and clear options of the list.
+    assert "Person" in html and "/admin/keys/family-bot/person" in html
+    # Labels: the labels of the key as pills, each with its own Revoke button, in one
+    # row that wraps.
+    assert '<span class="pill">family</span>' in html
+    assert '<span class="pill">daycare</span>' in html
+    assert html.count("/admin/keys/family-bot/revoke") == 2
+    assert '<div class="pill-row">' in html
+    # The Grant form lists only the labels of the page key that the key does not hold.
+    # family_bot holds both, so there is no label left to grant: the form hides and a short
+    # text shows.
+    assert "/admin/keys/family-bot/grant" not in html
+    assert "No label left to grant." in html
+    # network_bot holds none of the labels of the page key: the form lists both, without the
+    # labels the key already holds.
+    network_bot = c.get("/keys/network-bot").text
+    assert "/admin/keys/network-bot/grant" in network_bot
+    grant = re.search(r'<select class="select" id="grant".*?</select>', network_bot, re.DOTALL)
+    assert grant is not None
+    assert "family" in grant.group(0) and "daycare" in grant.group(0)
+    assert "work" not in grant.group(0)
+    # The requester proof: no public key of family_bot, and the form to set one.
+    assert "Requester proof" in html and "No public key" in html
+    assert "/admin/keys/family-bot/requester-key" in html
+    # Access, default label and field groups as a dl.
+    assert "<dt>Access</dt>" in html and "<dt>Default label</dt>" in html
+    assert "<dt>Field groups</dt>" in html
+    # State: Disable or Enable, in its own card at the bottom, with btn-danger for
+    # Disable.
+    assert "The key is active." in html
+    assert "/admin/keys/family-bot/disable" in html and "btn-danger" in html
+
+
+def test_the_key_page_hides_the_labels_the_key_does_not_hold(pool, monkeypatch):
+    # network_bot holds only work, and the web key holds no work: the name of the label does
+    # not show, also on the page of the key (leak rule).
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    html = make_client(pool).get("/keys/network-bot").text
+    assert not re.search(r"\bwork\b", html)
+    assert "No labels that this key sees." in html
+    # The default label of network_bot is work: the row of the dl shows the mark.
+    assert "not visible to this key" in html
+
+
+def test_the_key_page_of_an_unknown_key_gives_404(pool):
+    r = make_client(pool).get("/keys/no-such-key")
+    assert r.status_code == 404
+    assert "No key named" in r.text
+    # The same for a key with a name that no key holds.
+    assert make_client(pool).get("/keys/reader").status_code == 200
+
+
+def test_each_key_post_redirects_to_the_key_page(pool, monkeypatch, world):
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    jan = str(world.ids["jan"])
+    r = post(c, "/admin/keys/family-bot/grant", {"label": "daycare"})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_granted"
+    r = post(c, "/admin/keys/family-bot/revoke", {"label": "daycare"})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_revoked"
+    r = post(c, "/admin/keys/family-bot/disable", {})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_disabled"
+    r = post(c, "/admin/keys/family-bot/enable", {})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_enabled"
+    r = post(c, "/admin/keys/family-bot/role", {"role": "member"})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_role_set"
+    r = post(c, "/admin/keys/family-bot/kind", {"kind": "person"})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_kind_set"
+    assert post(c, "/admin/keys/family-bot/kind", {"kind": "agent"}).status_code == 303
+    r = post(c, "/admin/keys/family-bot/person", {"person_id": jan})
+    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_person_set"
+    r = post(c, "/admin/keys/family-bot/person", {"person_id": ""})
+    assert (
+        r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_person_cleared"
+    )
+    # The public key of the requester proof: the set and the clear.
+    pub = base64.b64encode(
+        Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    ).decode()
+    r = post(c, "/admin/keys/family-bot/requester-key", {"public_key": pub})
+    assert (
+        r.status_code == 303
+        and r.headers["location"] == "/keys/family-bot?done=key_requester_key_set"
+    )
+    # The page shows the public key and the fingerprint of it.
+    page = c.get("/keys/family-bot").text
+    assert f"<code>{pub}</code>" in page
+    assert "<dt>Fingerprint</dt>" in page
+    assert post(c, "/admin/keys/family-bot/requester-key", {"public_key": ""}).status_code == 303
+    # The notice shows on the page of the key, with the message of the done value.
+    html = c.get("/keys/family-bot?done=key_requester_key_set").text
+    assert "The public key of the key is set." in html
+    # Restore the world: the revoke above removed the daycare label of family_bot.
+    assert post(c, "/admin/keys/family-bot/grant", {"label": "daycare"}).status_code == 303
+
+
+def test_labels_index_lists_the_labels_of_the_key_with_the_visible_count(client, world):
+    html = client.get("/labels").text
+    for name in ("family", "daycare"):
+        assert f'<a href="/labels/{world.ids[f"label:{name}"]}">{name}</a>' in html
+    # The count holds the five types only, and only the visible entities. The key sees
+    # every entity that holds family, so the count is the count of the label.
+    match = re.search(
+        rf'<a href="/labels/{world.ids["label:family"]}">family</a></td>\s*<td>(\d+)</td>', html
+    )
+    assert match is not None
+    assert match.group(1) == str(_count_label_entities(world, "family"))
+    # Scope rule: the labels the key does not hold do not show, so the page does not
+    # say which labels exist (leak rule).
+    assert not re.search(r"\bwork\b", html)
+    assert "leak-test" not in html
+
+
+def test_label_page_lists_the_entities_with_the_type_and_the_link(client, world):
+    ids = world.ids
+    family = client.get(f"/labels/{ids['label:family']}").text
+    assert f'<a href="/people/{ids["jan"]}">Jan Vos</a>' in family
+    assert f'<a href="/households/{ids["h_linden"]}">Linden Street 4</a>' in family
+    assert "<td>household</td>" in family  # the household is a place with its own word
+    daycare = client.get(f"/labels/{ids['label:daycare']}").text
+    assert f'<a href="/events/{ids["party"]}">Daycare summer party 2026</a>' in daycare
+    # The other labels of the entity, without the label of the page. Jan holds family and
+    # work; the web key holds no work, so the work label does not show (leak rule).
+    match = re.search(
+        rf'<a href="/people/{ids["jan"]}">Jan Vos</a>\s*</td>\s*<td>(.*?)</td>', family
+    )
+    assert match is not None and "work" not in match.group(1) and "family" not in match.group(1)
+    # An entity with two labels the key holds shows the other one.
+    pid = str(uuid.uuid4())
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        conn.execute(
+            "INSERT INTO entities (id, type, display_name) VALUES (%s, 'person', 'Sana Dekker')",
+            (pid,),
+        )
+        conn.execute(
+            "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
+            (pid, ids["label:family"]),
+        )
+        conn.execute(
+            "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
+            (pid, ids["label:daycare"]),
+        )
+    family = client.get(f"/labels/{ids['label:family']}").text
+    match = re.search(rf'<a href="/people/{pid}">Sana Dekker</a>\s*</td>\s*<td>(.*?)</td>', family)
+    assert match is not None and "daycare" in match.group(1) and "family" not in match.group(1)
+
+
+def test_the_label_page_is_the_same_for_a_label_the_key_does_not_hold(client, world):
+    ids = world.ids
+    # The web key holds no work. The page is the same as for an unknown ID, so the page
+    # does not say which labels exist (leak rule). Harbor Bridge holds only work.
+    r = client.get(f"/labels/{ids['label:work']}")
+    assert r.status_code == 404
+    assert "No label with this ID." in r.text
+    r = client.get("/labels/00000000-0000-0000-0000-000000000000")
+    assert r.status_code == 404
+    assert "No label with this ID." in r.text
+    assert "Harbor Bridge" not in r.text
+
+
+def test_the_policy_page_of_a_label(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    client = make_client(pool)
+    ids = world.ids
+    family = ids["label:family"]
+    # The page and the two forms sit under the admin gate. The key holds the label.
+    html = client.get(f"/labels/{family}/policy").text
+    assert "Policy: family" in html
+    assert "No policy for this label." in html
+    # A label the key does not hold is the same as no label (leak rule).
+    r = client.get(f"/labels/{ids['label:work']}/policy")
+    assert r.status_code == 404
+    # The set form saves the policy of the label.
+    r = post(
+        client,
+        f"/labels/{family}/policy",
+        {
+            "review_no_contact_days": "730",
+            "review_web_days": "365",
+            "notice_days": "30",
+            "lookup_needs_purpose": "on",
+            "policy_url": "https://gdpr.example.org/note",
+        },
+    )
+    assert r.status_code == 303
+    html = client.get(f"/labels/{family}/policy").text
+    assert "after 730 days without contact" in html
+    assert "365 days for a web source" in html
+    assert "within 30 days" in html
+    assert "needs a purpose" in html
+    assert 'href="https://gdpr.example.org/note"' in html
+    # The clear form removes the policy of the label.
+    assert post(client, f"/labels/{family}/policy/clear", {}).status_code == 303
+    html = client.get(f"/labels/{family}/policy").text
+    assert "No policy for this label." in html
+    # A bad value gives an error page, and the policy stays cleared.
+    r = post(client, f"/labels/{family}/policy", {"notice_days": "abc"})
+    assert r.status_code == 400
+    assert "number of days" in r.text
+
+
+def test_admin_writes_off_hides_the_forms_and_refuses_posts(client, monkeypatch):
+    monkeypatch.delenv("KENWEAVE_UI_ADMIN_WRITES", raising=False)
+    assert "Make a key" not in client.get("/keys").text
+    assert "Make a label" not in client.get("/labels").text
+    r = post(client, "/admin/labels", {"name": "off-test"})
+    assert r.status_code == 403
+    assert "KENWEAVE_UI_ADMIN_WRITES=1" in r.text
+
+
+def test_make_a_key_shows_the_value_one_time(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "admin-web-key",
+            "access": "read",
+            "labels": "family",
+            "fields": "relations",
+            "default_label": "",
+        },
+    )
+    assert r.status_code == 200
+    assert "Copy it now" in r.text
+    match = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text)
+    assert match
+    value = match.group(1)
+    # The no-store header keeps the browser from caching the page.
+    assert r.headers["cache-control"] == "no-store"
+    # The value is gone from the page after the save.
+    assert value not in c.get("/keys").text
+    assert value not in c.get("/keys/admin-web-key").text
+    # The key works on its next call.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert authenticate(conn, value) is not None
+    # The audit row holds no value.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT target_id, old_values, new_values FROM audit_log"
+            " WHERE tool = 'add_key' AND new_values->>'name' = 'admin-web-key'"
+        ).fetchall()
+    assert rows
+    assert value not in " ".join(str(r) for r in rows)
+
+
+def test_admin_writes_change_the_key_and_write_audit_rows(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(
+        c,
+        "/admin/keys",
+        {"name": "audit-web-key", "access": "read", "labels": "family,daycare", "fields": ""},
+    )
+    value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
+    assert post(c, "/admin/keys/audit-web-key/grant", {"label": "daycare"}).status_code == 303
+    assert post(c, "/admin/keys/audit-web-key/revoke", {"label": "daycare"}).status_code == 303
+    assert post(c, "/admin/keys/audit-web-key/disable", {}).status_code == 303
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert authenticate(conn, value) is None
+    assert post(c, "/admin/keys/audit-web-key/enable", {}).status_code == 303
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert authenticate(conn, value) is not None
+    assert post(c, "/admin/labels", {"name": "circle-web"}).status_code == 303
+    # The new label is granted to the key of the page in the same transaction: it shows
+    # in the index and in the grant selects of the keys page at once.
+    assert "circle-web" in c.get("/labels").text
+    assert "circle-web" in c.get("/keys").text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        key_id = str(
+            conn.execute("SELECT id FROM keys WHERE name = 'audit-web-key'").fetchone()["id"]
+        )
+        label_id = str(
+            conn.execute(
+                "SELECT id FROM entities WHERE type = 'label' AND display_name = 'circle-web'"
+            ).fetchone()["id"]
+        )
+        rows = conn.execute(
+            "SELECT tool, action, target_type, target_id FROM audit_log"
+            " WHERE target_id IN (%s, %s)",
+            (key_id, label_id),
+        ).fetchall()
+    by_tool = {r["tool"]: (r["action"], r["target_type"], str(r["target_id"])) for r in rows}
+    assert by_tool["grant_labels"] == ("update", "key", key_id)
+    assert by_tool["revoke_labels"] == ("update", "key", key_id)
+    assert by_tool["disable_key"] == ("update", "key", key_id)
+    assert by_tool["enable_key"] == ("update", "key", key_id)
+    assert by_tool["add_label"] == ("create", "entity", label_id)
+    # The grant of the new label to the key of the page is audited too.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT new_values FROM audit_log WHERE tool = 'grant_labels'"
+            " AND new_values->>'name' = 'ui'"
+            " AND new_values->'labels' @> %s::jsonb",
+            ('["circle-web"]',),
+        ).fetchone()
+    assert row is not None and "circle-web" in row["new_values"]["labels"]
+    # Restore the world: the circle-web label would stay on the page key and show in the
+    # grant selects of the later tests.
+    assert post(c, "/admin/keys/ui/revoke", {"label": "circle-web"}).status_code == 303
+
+
+def _make_read_admin_key(world) -> str:
+    """A key with read access and the role admin, for the gate tests."""
+    value = "ps_test_read_admin"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
+            " VALUES ('read-admin', %s, 'read', 'admin', 'person', NULL, '{}') RETURNING id",
+            (hash_key(value),),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
+            (row["id"], world.ids["label:family"]),
+        )
+    return value
+
+
+def test_a_member_key_gets_no_admin_pages(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool, DEV_KEYS["reader"])
+    assert c.get("/admin").status_code == 403
+    # The gate is the role, not the access. The error says the role, not the access.
+    assert "role admin" in c.get("/admin").text
+    assert "write access" not in c.get("/admin").text
+    assert c.get("/keys").status_code == 403
+    assert c.get("/keys/family-bot").status_code == 403
+    assert c.get("/labels").status_code == 403
+    assert c.get(f"/labels/{world.ids['label:family']}").status_code == 403
+    r = post(
+        c,
+        "/admin/keys",
+        {"name": "ro-web-key", "access": "read", "labels": "family", "fields": ""},
+    )
+    assert r.status_code == 403
+    assert post(c, "/admin/keys/family-bot/grant", {"label": "daycare"}).status_code == 403
+    assert post(c, "/admin/keys/family-bot/revoke", {"label": "daycare"}).status_code == 403
+    assert post(c, "/admin/keys/family-bot/enable", {}).status_code == 403
+    assert post(c, "/admin/keys/family-bot/disable", {}).status_code == 403
+    assert post(c, "/admin/keys/family-bot/role", {"role": "admin"}).status_code == 403
+    assert post(c, "/admin/labels", {"name": "ro-label"}).status_code == 403
+    # The menu hides the word Admin for a member key.
+    assert "/admin" not in c.get("/").text
+    # An admin key still sees the word.
+    assert "/admin" in make_client(pool).get("/").text
+
+
+def test_a_read_admin_key_opens_the_pages_but_cannot_write(pool, world):
+    c = make_client(pool, _make_read_admin_key(world))
+    # The role opens the pages, also for a key with read access.
+    assert c.get("/admin").status_code == 200
+    assert c.get("/keys").status_code == 200
+    assert c.get("/labels").status_code == 200
+    assert "/admin" in c.get("/").text
+    # The writes still need write access. The error says the access, not the role.
+    r = post(
+        c,
+        "/admin/keys",
+        {"name": "ro-admin-key", "access": "read", "labels": "family", "fields": ""},
+    )
+    assert r.status_code == 403
+    assert "write access" in r.text
+    assert post(c, "/admin/keys/family-bot/role", {"role": "admin"}).status_code == 403
+
+
+def test_the_logo_links_to_the_landing_site(pool):
+    # The logo at the top left opens the public landing site, in a new tab.
+    html = make_client(pool).get("/").text
+    assert '<a href="https://kenweave.com" class="navbar-brand" aria-label="Kenweave"' in html
+    assert 'target="_blank" rel="noopener"' in html
+
+
+def test_admin_sits_in_the_right_part_of_the_bar(pool):
+    html = make_client(pool).get("/").text
+    right = html[html.index('class="navbar-end"') :]
+    assert '<a href="/admin">Admin</a>' in right
+    assert 'class="key"' in right
+    # The word is gone from the left menu.
+    left = html[: html.index('class="navbar-end"')]
+    assert "/admin" not in left
+    # A read-only key sees no word at all.
+    ro = make_client(pool, DEV_KEYS["reader"]).get("/").text
+    assert "/admin" not in ro
+    # The word follows the role, not the access: family_bot has write access and the
+    # role member, so the word is hidden too.
+    ro = make_client(pool, DEV_KEYS["family-bot"]).get("/").text
+    assert "/admin" not in ro
+
+
+def test_the_key_forms_depend_on_the_setting(pool, monkeypatch):
+    monkeypatch.delenv("KENWEAVE_UI_ADMIN_WRITES", raising=False)
+    html = make_client(pool).get("/keys").text
+    assert "<form" not in html
+    assert "Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on." in html
+    assert "Make a key" not in html
+    # The key page has no forms either, but the read-only cards show.
+    key_page = make_client(pool).get("/keys/family-bot").text
+    assert "<form" not in key_page
+    assert "Role and kind" in key_page and "State" in key_page
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    html = make_client(pool).get("/keys").text
+    assert "Make a key" in html
+    # The list keeps no per-key form: the forms sit on the page of the key.
+    for action in (
+        "role",
+        "kind",
+        "person",
+        "grant",
+        "revoke",
+        "enable",
+        "disable",
+        "requester-key",
+    ):
+        assert f"/admin/keys/family-bot/{action}" not in html
+    key_page = make_client(pool).get("/keys/family-bot").text
+    for action in ("role", "kind", "person", "revoke", "disable", "requester-key"):
+        assert f"/admin/keys/family-bot/{action}" in key_page
+    # The grant form is on the page of a key that does not hold a label of the page
+    # key: family_bot holds both, network_bot holds none.
+    assert "/admin/keys/family-bot/grant" not in key_page
+    assert "/admin/keys/network-bot/grant" in make_client(pool).get("/keys/network-bot").text
+
+
+def test_the_web_refuses_to_revoke_the_default_label(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "default-web-key",
+            "access": "write",
+            "labels": "family,daycare",
+            "fields": "relations",
+            "default_label": "family",
+        },
+    )
+    assert r.status_code == 200
+    r = post(c, "/admin/keys/default-web-key/revoke", {"label": "family"})
+    assert r.status_code == 400
+    assert "Grant one more label and change the default, or disable the key." in r.text
+
+
+def test_make_a_key_with_the_admin_role(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    # The form without the kind gives the default agent, and the role admin is refused.
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "admin-refused-web-key",
+            "access": "read",
+            "labels": "family",
+            "fields": "",
+            "role": "admin",
+        },
+    )
+    assert r.status_code == 400
+    assert "kind agent cannot get the role admin" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert (
+            conn.execute("SELECT 1 FROM keys WHERE name = 'admin-refused-web-key'").fetchone()
+            is None
+        )
+    # The same form with the kind person makes the key with the role.
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "admin-role-web-key",
+            "access": "read",
+            "labels": "family",
+            "fields": "",
+            "role": "admin",
+            "kind": "person",
+        },
+    )
+    assert r.status_code == 200
+    value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
+    # The role is live at the next call.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, value)
+        assert scope is not None and scope.role == "admin"
+    # The audit row holds the role and the kind, and no value.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT new_values FROM audit_log WHERE tool = 'add_key'"
+            " AND new_values->>'name' = 'admin-role-web-key'"
+        ).fetchone()
+    assert row["new_values"]["role"] == "admin"
+    assert row["new_values"]["kind"] == "person"
+    assert value not in str(row)
+
+
+def test_the_role_form_changes_the_role_and_writes_an_audit_row(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "role-web-key",
+            "access": "read",
+            "labels": "family",
+            "fields": "",
+            "kind": "person",
+        },
+    )
+    assert r.status_code == 200
+    value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
+    # The form leaves the role at member when the field is empty.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, value)
+        assert scope is not None and scope.role == "member"
+    # A key of the kind agent cannot get the role admin, through the form either.
+    # network_bot holds the kind agent, the default.
+    r = post(c, "/admin/keys/network-bot/role", {"role": "admin"})
+    assert r.status_code == 400
+    assert "kind agent cannot get the role admin" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["network-bot"])
+        assert scope is not None and scope.role == "member"
+    assert post(c, "/admin/keys/role-web-key/role", {"role": "admin"}).status_code == 303
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, value)
+        assert scope is not None and scope.role == "admin"
+        row = conn.execute(
+            "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_role'"
+            " AND old_values->>'name' = 'role-web-key'"
+        ).fetchone()
+    assert row["old_values"] == {"name": "role-web-key", "role": "member"}
+    assert row["new_values"] == {"role": "admin"}
+    # A key that does not exist is the same as a role that does not exist.
+    r = post(c, "/admin/keys/no-such-key/role", {"role": "admin"})
+    assert r.status_code == 400
+    assert "No key named" in r.text
+    r = post(c, "/admin/keys/role-web-key/role", {"role": "boss"})
+    assert r.status_code == 400
+    assert "The role must be member or admin." in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, value)
+        assert scope is not None and scope.role == "admin"
+
+
+def test_the_kind_form_changes_the_kind_and_writes_an_audit_row(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    # network_bot is a key of the kind agent with the role member: both ways are open.
+    assert post(c, "/admin/keys/network-bot/kind", {"kind": "person"}).status_code == 303
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute("SELECT kind FROM keys WHERE name = 'network-bot'").fetchone()
+        assert row["kind"] == "person"
+        row = conn.execute(
+            "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_kind'"
+            " AND old_values->>'name' = 'network-bot'"
+        ).fetchall()
+    assert row[-1]["old_values"] == {"name": "network-bot", "kind": "agent"}
+    assert row[-1]["new_values"] == {"kind": "person"}
+    # The way back to agent, and the audit row of it.
+    assert post(c, "/admin/keys/network-bot/kind", {"kind": "agent"}).status_code == 303
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_kind'"
+            " AND old_values->>'name' = 'network-bot' ORDER BY at"
+        ).fetchall()
+    assert rows[-1]["new_values"] == {"kind": "agent"}
+    # ui holds the kind person and the role admin: the kind agent is refused.
+    r = post(c, "/admin/keys/ui/kind", {"kind": "agent"})
+    assert r.status_code == 400
+    assert "role admin" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None and scope.role == "admin"
+        row = conn.execute("SELECT kind FROM keys WHERE name = 'ui'").fetchone()
+        assert row["kind"] == "person"
+    # A key that does not exist, and a kind that does not exist.
+    r = post(c, "/admin/keys/no-such-key/kind", {"kind": "agent"})
+    assert r.status_code == 400
+    assert "No key named" in r.text
+    r = post(c, "/admin/keys/network-bot/kind", {"kind": "bot"})
+    assert r.status_code == 400
+    assert "The kind must be person or agent." in r.text
+
+
+def test_the_role_form_refuses_the_key_of_the_page(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(c, "/admin/keys/ui/role", {"role": "member"})
+    assert r.status_code == 400
+    # The error points to the CLI. The role of the key of the page does not change.
+    assert "Change the role of this key with the CLI." in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None and scope.role == "admin"
+
+
+def test_the_keys_page_sets_and_clears_the_person_with_an_audit_row(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    jan = str(world.ids["jan"])
+    r = post(c, "/admin/keys/network-bot/person", {"person_id": jan})
+    assert r.status_code == 303 and "key_person_set" in r.headers["location"]
+    # The ui key sees jan, so the name shows on the page.
+    assert "Jan Vos" in c.get("/keys").text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_person'"
+            " AND old_values->>'name' = 'network-bot' ORDER BY at"
+        ).fetchall()
+    assert rows
+    assert rows[-1]["old_values"] == {"name": "network-bot", "person": None}
+    assert rows[-1]["new_values"] == {"person": "Jan Vos"}
+    # The clear with the empty value.
+    r = post(c, "/admin/keys/network-bot/person", {"person_id": ""})
+    assert r.status_code == 303 and "key_person_cleared" in r.headers["location"]
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute("SELECT person_id FROM keys WHERE name = 'network-bot'").fetchone()
+        assert row["person_id"] is None
+        rows = conn.execute(
+            "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_person'"
+            " AND old_values->>'name' = 'network-bot' ORDER BY at"
+        ).fetchall()
+    assert rows[-1]["old_values"] == {"name": "network-bot", "person": "Jan Vos"}
+    assert rows[-1]["new_values"] == {"person": None}
+    # An ID that is no ID, an ID that is no person, and a key that does not exist.
+    r = post(c, "/admin/keys/network-bot/person", {"person_id": "noa"})
+    assert r.status_code == 400
+    assert "not an ID" in r.text
+    r = post(
+        c, "/admin/keys/network-bot/person", {"person_id": "00000000-0000-0000-0000-000000000000"}
+    )
+    assert r.status_code == 400
+    assert "No person" in r.text
+    r = post(c, "/admin/keys/no-such-key/person", {"person_id": jan})
+    assert r.status_code == 400
+    assert "No key named" in r.text
+
+
+def test_the_keys_page_shows_the_person_name_only_to_a_key_that_sees_the_person(
+    pool, monkeypatch, world
+):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    jan = str(world.ids["jan"])
+    # A viewer key with the daycare only. Jan is in the family, so the viewer does not
+    # see jan. The viewer holds the role admin, the kind person.
+    value = "ps_kind_hidden_viewer"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "INSERT INTO keys (name, key_hash, access, role, kind, fields)"
+            " VALUES ('kind-hidden-viewer', %s, 'read', 'admin', 'person', '{}') RETURNING id",
+            (hash_key(value),),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
+            (row["id"], world.ids["label:daycare"]),
+        )
+        conn.execute("UPDATE keys SET person_id = %s WHERE name = 'network-bot'", (jan,))
+        conn.commit()
+    try:
+        # The ui key sees jan: the name shows in the Person column of the list.
+        ui_page = make_client(pool).get("/keys").text
+        assert "Jan Vos" in ui_page
+        # The viewer key does not see jan: the name is gone, the page says a person
+        # is set.
+        viewer_page = make_client(pool, value).get("/keys").text
+        assert "Jan Vos" not in viewer_page
+        assert "a person is set, not visible to this key" in viewer_page
+        # The same on the page of the key: the ui key sees the name, the viewer key
+        # sees the mark.
+        assert "Jan Vos" in make_client(pool).get("/keys/network-bot").text
+        viewer_key_page = make_client(pool, value).get("/keys/network-bot").text
+        assert "Jan Vos" not in viewer_key_page
+        assert "A person is set, not visible to this key." in viewer_key_page
+    finally:
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            conn.execute("UPDATE keys SET person_id = NULL WHERE name = 'network-bot'")
+            conn.execute("DELETE FROM keys WHERE name = 'kind-hidden-viewer'")
+            conn.commit()
+
+
+def test_the_keys_page_keeps_a_hidden_person(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    jan = str(world.ids["jan"])
+
+    def person_rows_of_quinn(world):
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            return conn.execute(
+                "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_person'"
+                " AND old_values->>'name' = 'network-bot' ORDER BY at"
+            ).fetchall()
+
+    # A viewer key with the daycare only and write access. Jan is in the family, so
+    # the viewer does not see jan. The viewer holds the role admin, the kind person.
+    # A key with write access needs a default label.
+    value = "ps_keep_hidden_viewer"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
+            " VALUES ('keep-hidden-viewer', %s, 'write', 'admin', 'person', %s, '{}') RETURNING id",
+            (hash_key(value), world.ids["label:daycare"]),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
+            (row["id"], world.ids["label:daycare"]),
+        )
+        conn.execute("UPDATE keys SET person_id = %s WHERE name = 'network-bot'", (jan,))
+        conn.commit()
+    try:
+        viewer = make_client(pool, value)
+        # The select on the page of the key starts on the keep option, not on the clear.
+        page = viewer.get("/keys/network-bot").text
+        assert '<option value="keep" selected>keep the hidden person</option>' in page
+        # The post of the keep value changes nothing and writes no audit row.
+        before = person_rows_of_quinn(world)
+        r = post(viewer, "/admin/keys/network-bot/person", {"person_id": "keep"})
+        assert r.status_code == 303 and "key_person_kept" in r.headers["location"]
+        assert person_rows_of_quinn(world) == before
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            row = conn.execute("SELECT person_id FROM keys WHERE name = 'network-bot'").fetchone()
+        assert str(row["person_id"]) == jan
+        # The post of the empty value still clears it, with an audit row.
+        r = post(viewer, "/admin/keys/network-bot/person", {"person_id": ""})
+        assert r.status_code == 303 and "key_person_cleared" in r.headers["location"]
+        rows = person_rows_of_quinn(world)
+        assert len(rows) == len(before) + 1
+        assert rows[-1]["old_values"] == {"name": "network-bot", "person": "Jan Vos"}
+        assert rows[-1]["new_values"] == {"person": None}
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            row = conn.execute("SELECT person_id FROM keys WHERE name = 'network-bot'").fetchone()
+        assert row["person_id"] is None
+    finally:
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            conn.execute("UPDATE keys SET person_id = NULL WHERE name = 'network-bot'")
+            conn.execute(
+                "DELETE FROM audit_log WHERE key_id IN"
+                " (SELECT id FROM keys WHERE name = 'keep-hidden-viewer')"
+            )
+            conn.execute("DELETE FROM keys WHERE name = 'keep-hidden-viewer'")
+            conn.commit()
+
+
+def test_make_a_key_refuses_a_label_the_key_does_not_hold(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    # The web key holds no work. The error is the same as for an unknown label, so the
+    # page does not say which labels exist (leak rule).
+    r = post(
+        c,
+        "/admin/keys",
+        {"name": "scope-web-key", "access": "read", "labels": "family,work", "fields": ""},
+    )
+    assert r.status_code == 400
+    assert "does not exist" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert conn.execute("SELECT 1 FROM keys WHERE name = 'scope-web-key'").fetchone() is None
+    # The default label must be held too, with the same error.
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "scope-default-key",
+            "access": "write",
+            "labels": "family",
+            "fields": "",
+            "default_label": "work",
+        },
+    )
+    assert r.status_code == 400
+    assert "does not exist" in r.text
+    # Grant and revoke refuse the same label.
+    r = post(c, "/admin/keys/family-bot/grant", {"label": "work"})
+    assert r.status_code == 400
+    assert "does not exist" in r.text
+    r = post(c, "/admin/keys/family-bot/revoke", {"label": "work"})
+    assert r.status_code == 400
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["family-bot"])
+        assert scope is not None
+        labels = [lab["name"] for lab in service.list_labels(conn, scope)]
+    assert "work" not in labels
+
+
+def test_no_page_log_or_error_shows_a_key_value(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(
+        c,
+        "/admin/keys",
+        {"name": "leak-web-key", "access": "read", "labels": "family", "fields": ""},
+    )
+    value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
+    client = make_client(pool)
+    for route in client.app.routes:
+        methods = getattr(route, "methods", None) or ()
+        if "GET" not in methods or route.path.startswith("/static"):
+            continue
+        path = re.sub(r"\{[a-z]+\}", "x", route.path)
+        page = client.get(path)
+        assert value not in page.text, route.path
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rows = conn.execute("SELECT target_id, old_values, new_values FROM audit_log").fetchall()
+    assert value not in " ".join(str(row) for row in rows)
+
+
+def test_the_person_form_shows_the_same_error_for_a_number_without_a_country(client, world):
+    # A new person has no household, so a local number gives the same error as the tools.
+    raw = "06 4444 5555"
+    r = post(
+        client, "/people/new", {"name": "Tess W1", "chan_kind_0": "phone", "chan_value_0": raw}
+    )
+    assert r.status_code == 400
+    # The message is HTML escaped in the page.
+    assert (
+        "The number has no &#39;+&#39;, and the person has no household with a country." in r.text
+    )
+    # The person is not written.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute("SELECT id FROM entities WHERE display_name = 'Tess W1'").fetchone()
+    assert row is None
+    # A number with the country code is stored in the normal form: a '+', then the digits.
+    good = "+972 50-123-4567"
+    r = post(
+        client, "/people/new", {"name": "Tess W2", "chan_kind_0": "phone", "chan_value_0": good}
+    )
+    assert r.status_code == 303, r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        pid = conn.execute("SELECT id FROM entities WHERE display_name = 'Tess W2'").fetchone()[
+            "id"
+        ]
+        stored = conn.execute("SELECT value FROM channels WHERE entity_id = %s", (pid,)).fetchone()[
+            "value"
+        ]
+    expected = "+" + "".join(ch for ch in good[1:] if ch not in " -().")
+    assert stored == expected
+
+
+def _derived_rows(html: str) -> dict[str, str]:
+    """The rows of the "Derived relations" list, by title."""
+    return {
+        m.group(1): m.group(2)
+        for m in re.finditer(r"<dt>(.*?)</dt>\s*<dd>(.*?)</dd>", html, re.DOTALL)
+    }
+
+
+def test_the_person_page_shows_the_derived_siblings(client, world):
+    # Noa and Daan share the parents Jan and Sanne, without a stored sibling relation.
+    # They show each other under "Siblings".
+    rows = _derived_rows(client.get(f"/people/{world.ids['noa']}").text)
+    assert "Siblings" in rows
+    assert "Daan Vos" in rows["Siblings"]
+    # Finn is a half-sibling: he keeps his own row and is not in "Siblings".
+    assert "Finn Peters" not in rows["Siblings"]
+    assert "Finn Peters" in rows["Half-siblings"]
+    rows = _derived_rows(client.get(f"/people/{world.ids['daan']}").text)
+    assert "Noa Vos" in rows["Siblings"]
+
+
+def test_a_stored_sibling_stays_in_relations_and_leaves_siblings(client, world):
+    # A stored sibling row between Noa and Daan: Daan stays under "Relations" and
+    # leaves the derived "Siblings" row, which becomes empty and does not show.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        service.add_relation(conn, scope, world.ids["noa"], "sibling", world.ids["daan"])
+        conn.commit()
+    for person in ("noa", "daan"):
+        page = client.get(f"/people/{world.ids[person]}").text
+        rows = _derived_rows(page)
+        assert "Siblings" not in rows
+        assert "Daan Vos" in page  # still on the page, under "Relations"
+
+
+def test_the_person_page_shows_the_step_children(client, world):
+    # Lars is the step-child of Tim: Tim's active spouse Anna is the parent of Lars.
+    rows = _derived_rows(client.get(f"/people/{world.ids['tim']}").text)
+    assert "Step-children" in rows
+    assert "Lars de Wit" in rows["Step-children"]
+    # Mila is the step-child of Anna: Anna's active spouse Tim is the parent of Mila.
+    rows = _derived_rows(client.get(f"/people/{world.ids['anna']}").text)
+    assert "Mila Bakker" in rows["Step-children"]
+    # Noa's parents are both spouses, so Noa is the child of both, and no step-child.
+    rows = _derived_rows(client.get(f"/people/{world.ids['jan']}").text)
+    assert "Step-children" not in rows
+
+
+def test_the_person_page_shows_the_step_grandchildren(client, world):
+    # Sanne is Ria's step-child, and the mother of Noa and Daan. So Noa and Daan are
+    # Ria's step-grandchildren, and Ria is their step-grandparent.
+    rows = _derived_rows(client.get(f"/people/{world.ids['ria']}").text)
+    assert "Step-grandchildren" in rows
+    assert "Noa Vos" in rows["Step-grandchildren"]
+    assert "Daan Vos" in rows["Step-grandchildren"]
+    # The inverse: Noa's page shows Ria under "Step-grandparents".
+    rows = _derived_rows(client.get(f"/people/{world.ids['noa']}").text)
+    assert "Step-grandparents" in rows
+    assert "Ria Mulder" in rows["Step-grandparents"]
+    # Lars is Tim's step-child, but he has no children, so Tim has no step-grandchildren row.
+    rows = _derived_rows(client.get(f"/people/{world.ids['tim']}").text)
+    assert "Step-grandchildren" not in rows
+
+
+def test_import_preview_shows_the_company_and_confirm_links_it(client, world):
+    data = (
+        b"BEGIN:VCARD\nVERSION:3.0\nFN:Maren Visser\nORG:Nordwind Turbines\n"
+        b"TITLE:Adviseur\nADR;TYPE=WORK:;;Molenweg 3;Enschede;;7500 AB;Netherlands\n"
+        b"END:VCARD\n"
+    )
+    r = upload(client, data)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"])
+    assert "Company: Nordwind Turbines as Adviseur" in page.text
+    assert "the import makes a new place" in page.text
+    token_ = r.headers["location"].rsplit("/", 1)[-1]
+    r = post(client, f"/import/{token_}/confirm", {"action_0": "create", "company_0": "1"})
+    assert r.status_code == 200 and "1 card written" in r.text and "new company" in r.text
+    # No space before a comma in the line of the report.
+    assert " ," not in r.text and "\n," not in r.text
+    assert "new person, new company" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT r.role AS role FROM entities e JOIN relations r ON r.object_id = e.id"
+            " WHERE r.predicate = 'member_of' AND e.display_name = %s",
+            ("Nordwind Turbines",),
+        ).fetchone()
+    assert row is not None and row["role"] == "adviseur"
+
+
+def _label_id(world, name: str) -> str:
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT id FROM entities WHERE type = 'label' AND display_name = %s", (name,)
+        ).fetchone()
+    return str(row["id"])
+
+
+def _labels_of(world, place_name: str) -> set[str]:
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT l.display_name AS name FROM entities e"
+            " JOIN entity_labels el ON el.entity_id = e.id"
+            " JOIN entities l ON l.id = el.label_id"
+            " WHERE e.type = 'place' AND e.display_name = %s",
+            (place_name,),
+        ).fetchall()
+    return {r["name"] for r in rows}
+
+
+def test_import_confirm_with_a_chosen_label_makes_the_company_with_the_label(client, world):
+    data = b"BEGIN:VCARD\nVERSION:3.0\nFN:Wim de Lange\nORG:De Lange Bouw\nEND:VCARD\n"
+    r = upload(client, data)
+    assert r.status_code == 303
+    token_ = r.headers["location"].rsplit("/", 1)[-1]
+    r = post(
+        client,
+        f"/import/{token_}/confirm",
+        {"action_0": "create", "company_0": "1", "labels": _label_id(world, "daycare")},
+    )
+    assert r.status_code == 200 and "1 card written" in r.text
+    # The form gives the label by its ID, and the new company gets it.
+    assert _labels_of(world, "De Lange Bouw") == {"daycare"}
+
+
+def test_import_confirm_add_to_with_a_chosen_label_makes_the_company_and_the_link(client, world):
+    data = b"BEGIN:VCARD\nVERSION:3.0\nFN:Jan Vos\nORG:Vos Energie\nEND:VCARD\n"
+    r = upload(client, data)
+    assert r.status_code == 303
+    token_ = r.headers["location"].rsplit("/", 1)[-1]
+    r = post(
+        client,
+        f"/import/{token_}/confirm",
+        {"action_0": f"add:{world.ids['jan']}", "company_0": "1",
+         "labels": _label_id(world, "daycare")},
+    )  # fmt: skip
+    assert r.status_code == 200 and "1 card written" in r.text
+    assert _labels_of(world, "Vos Energie") == {"daycare"}
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM relations r JOIN entities e ON e.id = r.object_id"
+            " WHERE r.predicate = 'member_of' AND r.subject_id = %s"
+            " AND e.display_name = %s AND r.end_date IS NULL",
+            (world.ids["jan"], "Vos Energie"),
+        ).fetchone()
+    assert row is not None

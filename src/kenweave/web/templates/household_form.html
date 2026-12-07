@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if place_id else 'Add' }} household{% endblock %}
+{% block content %}
+<h1>{{ 'Edit this place' if place_id else 'Add a household' }}</h1>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if not is_household %}
+  <label for="category">Category</label>
+  <select class="select" id="category" name="category">
+    <option value="">no category</option>
+    {% for c in categories %}<option value="{{ c }}" {{ 'selected' if v.category == c }}>{{ c }}</option>{% endfor %}
+  </select>
+  <p class="muted small">A household is a place of the category household. Use the household form for it.</p>
+  {% endif %}
+  <label for="name">Name (empty: the street and the city)</label>
+  <input class="input" id="name" name="name" value="{{ v.name or '' }}" dir="auto">
+  <label for="street">Street and number</label>
+  <input class="input" id="street" name="street" value="{{ v.street or '' }}" dir="auto">
+  <label for="unit">Unit (the flat or apartment number)</label>
+  <input class="input" id="unit" name="unit" value="{{ v.unit or '' }}" dir="auto">
+  <div class="row">
+    <div><label for="postal_code">Postal code</label><input class="input" id="postal_code" name="postal_code" value="{{ v.postal_code or '' }}"></div>
+    <div><label for="city">City</label><input class="input" id="city" name="city" value="{{ v.city or '' }}" dir="auto"></div>
+    <div><label for="country">Country</label><input class="input" id="country" name="country" value="{{ v.country or '' }}" list="country-list" autocomplete="off"></div>
+  </div>
+  <datalist id="country-list">{% for c in countries %}<option value="{{ c.name }}">{{ c.code }}</option>{% endfor %}</datalist>
+  <p class="muted small">Type a country name in English or Dutch, or a code such as NL. The store keeps the code. The address is optional. Leave it empty if the place has no address.</p>
+  <p><button class="btn btn-primary">Save</button> <a href="{{ '/households/' ~ place_id if place_id else '/households' }}">Cancel</a></p>
+</form>
+{% endblock %}

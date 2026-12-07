@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Review: {{ person.name or '(no name)' }}{% endblock %}
+{% block content %}
+<h1 dir="auto">Review: {{ person.name or '(no name)' }}</h1>
+<p><a href="/review">&larr; All the due items</a> &middot; <a href="/people/{{ person.id }}">The person</a></p>
+{% if erasure %}
+<p class="muted">There is an open erasure request for this person. The store refuses each write
+about the person through the tools while the request is open.</p>
+{% endif %}
+<h2>Values</h2>
+{% if values %}
+<table class="table table-compact">
+  <tr><th>Value</th><th>Source</th><th>URL</th><th>Purpose</th><th>Day</th><th>Status</th><th>Notice</th><th>Action</th></tr>
+  {% for v in values %}
+  <tr>
+    <td dir="auto">{{ v.field }}{{ ': ' ~ v.item if v.item }}</td>
+    <td>{{ v.kind }}</td>
+    <td>{% if v.url %}<a href="{{ v.url }}" rel="noopener">the source</a>{% else %}&mdash;{% endif %}</td>
+    <td dir="auto">{{ v.purpose or '' }}</td>
+    <td>{{ v.obtained_on }}</td>
+    <td>{{ v.status }}</td>
+    <td>{% if v.notice_given_on %}given {{ v.notice_given_on }}{% elif v.notice_due %}due {{ v.notice_due }}{% else %}&mdash;{% endif %}</td>
+    <td>
+      {% if v.status == 'proposed' %}
+      <form method="post" action="/review/{{ person.id }}/confirm" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="source_id" value="{{ v.id }}">
+        <button class="btn btn-primary">Confirm</button>
+      </form>
+      {% endif %}
+      {% if v.field in ['interests', 'skills', 'likes', 'dislikes', 'profiles', 'location', 'enrichment', 'channels'] %}
+      <a class="quiet" href="/review/{{ person.id }}/value-delete/{{ v.id }}">Delete the value</a>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No value with a source.</p>
+{% endif %}
+{% if labels %}
+<h2>Labels</h2>
+<p>
+  {% for l in labels %}<a href="/labels/{{ l.id }}/policy" dir="auto">{{ l.name }}</a>{{ '  ' if not loop.last }}{% endfor %}
+</p>
+{% endif %}
+<h2>Actions</h2>
+{% if admin_writes %}
+<form method="post" action="/review/{{ person.id }}/keep">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p><button class="btn btn-primary">Keep</button>
+  <span class="muted">Sets the day of the review to today. The review items go away until the next period.</span></p>
+</form>
+<form method="post" action="/review/{{ person.id }}/notice">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p>
+    Day of the notice: <input class="input" type="date" name="given_on" required aria-label="Day of the notice">
+    Channel: <input class="input" type="text" name="channel" required aria-label="Channel">
+    <label for="notice_text">Text of the notice (optional)</label>
+    <textarea class="textarea" name="text" id="notice_text" rows="2"></textarea>
+  </p>
+  <p><button class="btn btn-primary">Record notice</button>
+  <span class="muted">Closes the open notices of the person.</span></p>
+</form>
+{% if erasure %}
+<form method="post" action="/review/{{ person.id }}/close">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <p>
+    Reason: <input class="input" type="text" name="reason" maxlength="500" required aria-label="The reason, in a short text">
+  </p>
+  <p><button class="btn btn-primary">Close the erasure request</button>
+  <span class="muted">The reason goes to the audit row.</span></p>
+</form>
+{% endif %}
+{% else %}
+<p class="muted">The writes of the review are disabled for this key.</p>
+{% endif %}
+<p>
+  <a class="quiet" href="/people/{{ person.id }}/forget">Forget the person</a> &middot;
+  <a class="quiet" href="/people/{{ person.id }}/delete">Delete the person</a>
+</p>
+{% endblock %}

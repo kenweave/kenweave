@@ -1,0 +1,201 @@
+/*
+ * Kenweave design system: tokens.
+ * Fonts, colours (light and dark) and base text styles. Load this file
+ * first, then components.css.
+ */
+
+/*
+ * ==========================================
+ * 0. FONTS (self-hosted, SIL OFL 1.1, licenses in fonts/)
+ * ==========================================
+ * Served from this site so a page view sends nothing to a third party.
+ * Each file is a variable font cut down to Latin and to the weights we use
+ * (how: fonts/README.md). Widen font-weight here only after rebuilding the
+ * file with that range, or the browser fakes the missing weights.
+ * unicode-range tells the browser which characters each file covers, so a
+ * file for another script (Hebrew) can sit next to it and only downloads
+ * when a page contains that script.
+ */
+@font-face {
+    font-family: Inter;
+    src: url('fonts/Inter-latin.woff2') format('woff2');
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0000-00FF, U+0100-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2000-206F, U+20A0-20C0, U+2113, U+2122, U+2191, U+2193, U+2212, U+2215, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    src: url('fonts/SpaceGrotesk-latin.woff2') format('woff2');
+    font-weight: 500 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0000-00FF, U+0100-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2000-206F, U+20A0-20C0, U+2113, U+2122, U+2191, U+2193, U+2212, U+2215, U+2C60-2C7F, U+A720-A7FF, U+FEFF, U+FFFD;
+}
+
+/*
+ * Hebrew: Inter and Space Grotesk have no Hebrew letters. Noto Sans Hebrew
+ * fills in under both family names, for Hebrew characters only, so the
+ * font-family rules below stay unchanged. Not preloaded: it downloads only
+ * on a page that contains Hebrew. The range leaves out the punctuation and
+ * the shekel sign, which the Latin files already cover.
+ */
+@font-face {
+    font-family: Inter;
+    src: url('fonts/NotoSansHebrew-hebrew.woff2') format('woff2');
+    font-weight: 400 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0590-05FF, U+25CC, U+FB1D-FB4F;
+}
+
+/* font-weight must equal the Latin face's (500 700). Chrome merges faces of
+ * one family by unicode-range only when their descriptors match exactly. */
+@font-face {
+    font-family: 'Space Grotesk';
+    src: url('fonts/NotoSansHebrew-hebrew.woff2') format('woff2');
+    font-weight: 500 700;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0590-05FF, U+25CC, U+FB1D-FB4F;
+}
+
+/* 
+ * ==========================================
+ * 1. CSS VARIABLES (LIGHT MODE DEFAULT)
+ * ==========================================
+ */
+:root {
+    /* Core Backgrounds & Typography */
+    --bg-body: #fff;
+    --bg-surface: #fafafa;
+    --border-color: #e4e4e7;
+    --text-main: #000;
+    --text-muted: #52525b;
+
+    /* Primary (Copper) */
+    --primary: #b45309;
+    --primary-active: #92400e;
+    --primary-inactive: #fdba74;
+    --on-primary: #fff;
+
+    /* Link: copper text on the page. The dark mode uses a lighter copper, because
+       the primary copper has too little contrast for small text on a dark page. */
+    --link: #b45309;
+    --link-hover: #92400e;
+
+    /* Secondary (Neutral/Gray) */
+    --secondary: #f4f4f5;
+    --secondary-active: #e4e4e7;
+    --secondary-inactive: #f8fafc;
+    --on-secondary: #000;
+    --on-secondary-inactive: #a1a1aa;
+
+    /* Info (Blue) */
+    --info: #3b82f6;
+    --info-active: #2563eb;
+    --info-inactive: #bfdbfe;
+    --on-info: #fff;
+
+    /* Success (Green) */
+    --success: #10b981;
+    --success-active: #059669;
+    --success-inactive: #a7f3d0;
+    --on-success: #fff;
+
+    /* Warning (Amber) */
+    --warning: #f59e0b;
+    --warning-active: #d97706;
+    --warning-inactive: #fde68a;
+    --on-warning: #000;
+
+    /* Danger (Red) */
+    --danger: #ef4444;
+    --danger-active: #dc2626;
+    --danger-inactive: #fecaca;
+    --on-danger: #fff;
+}
+
+/* 
+ * ==========================================
+ * 2. CSS VARIABLES (DARK MODE)
+ * ==========================================
+ */
+[data-theme="dark"] {
+    /* Core Backgrounds & Typography */
+    --bg-body: #09090b;
+    --bg-surface: #18181b;
+    --border-color: #27272a;
+    --text-main: #fafafa;
+    --text-muted: #a1a1aa;
+
+    /* Primary (Copper) */
+    --primary: #b45309;
+    --primary-active: #d97706;
+    --primary-inactive: #78350f;
+    --on-primary: #fff;
+    --on-primary-inactive: #a1a1aa;
+
+    /* Link: #d97706 has a contrast of 6.2:1 on --bg-body. The primary copper has 4.0:1. */
+    --link: #d97706;
+    --link-hover: #f59e0b;
+
+    /* Secondary (Neutral/Gray) */
+    --secondary: #27272a;
+    --secondary-active: #3f3f46;
+    --secondary-inactive: #18181b;
+    --on-secondary: #fafafa;
+    --on-secondary-inactive: #52525b;
+
+    /* Info (Blue) */
+    --info: #2563eb;
+    --info-active: #3b82f6;
+    --info-inactive: #1e3a8a;
+    --on-info: #fff;
+
+    /* Success (Green) */
+    --success: #059669;
+    --success-active: #10b981;
+    --success-inactive: #064e3b;
+    --on-success: #fff;
+
+    /* Warning (Amber) */
+    --warning: #d97706;
+    --warning-active: #f59e0b;
+    --warning-inactive: #78350f;
+    --on-warning: #fff;
+
+    /* Danger (Red) */
+    --danger: #dc2626;
+    --danger-active: #ef4444;
+    --danger-inactive: #7f1d1d;
+    --on-danger: #fff;
+}
+
+/* 
+ * ==========================================
+ * 3. BASE STYLES & TYPOGRAPHY
+ * ==========================================
+ */
+body {
+    margin: 0;
+    font-family: Inter, system-ui, sans-serif;
+    background-color: var(--bg-body);
+    color: var(--text-main);
+    line-height: 1.7;
+    transition: background-color 0.3s, color 0.3s;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    margin-top: 2rem;
+    margin-bottom: 1rem;
+    color: var(--text-main);
+    letter-spacing: -0.02em;
+}
+
+p { color: var(--text-muted); margin-bottom: 1.5rem; }
+ul { color: var(--text-muted); padding-left: 1.5rem; margin-bottom: 1.5rem; }
+li { margin-bottom: 0.75rem; }
+strong { color: var(--text-main); }

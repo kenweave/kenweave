@@ -1,0 +1,8 @@
+# Git stores LF in the repo for every text file, and a checkout on Windows also
+# gets LF. A shell script with CRLF fails in bash ($'\r': command not found).
+* text=auto eol=lf
+*.sh text eol=lf
+*.woff2 binary
+*.png binary
+*.ico binary
+*.webp binary

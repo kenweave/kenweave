@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Households{% endblock %}
+{% block content %}
+<h1>Households and places</h1>
+{% if scope.can_write %}<p><a href="/households/new">Add a household</a> · <a href="/places/new">Add a place</a></p>{% endif %}
+<table class="table table-compact">
+  {% for h in places %}
+  <tr><td dir="auto"><a href="/households/{{ h.id }}">{{ h.name }}</a> <span class="muted small">{{ h.category or 'place' }}</span></td>
+      <td class="muted" dir="auto">{% if h.address %}{{ h.address.street }}{% if h.address.unit %} (unit {{ h.address.unit }}){% endif %}{% if h.address.city %}, {{ h.address.city }}{% endif %}{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No households yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

@@ -1,0 +1,23 @@
+BEGIN:VCARD
+VERSION:3.0
+FN:Pieter van Dijk
+N:van Dijk;Pieter;;;
+NICKNAME:Piet,Pietje
+BDAY:1979-03-21
+EMAIL;TYPE=INTERNET;TYPE=HOME:pieter@example.invalid
+EMAIL;TYPE=INTERNET;TYPE=WORK:p.vandijk@work.example.invalid
+TEL;TYPE=CELL:+31 6 0000 0101
+TEL;TYPE=HOME:030 000 0102
+ADR;TYPE=HOME:;;Voorbeeldstraat 12;Utrecht;;3511 AB;Netherlands
+ADR;TYPE=WORK:;;Werkplein 1;Amsterdam;;1011 AA;Netherlands
+ORG:Voorbeeld BV
+TITLE:Adviseur
+NOTE:Ontmoet bij de sportclub.\nBel na zes uur\, graag.
+CATEGORIES:myContacts
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Fatima El Amrani
+N:El Amrani;Fatima;;;
+EMAIL;TYPE=INTERNET:fatima@example.invalid
+END:VCARD
