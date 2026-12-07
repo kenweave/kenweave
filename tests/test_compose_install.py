@@ -88,3 +88,35 @@ def test_with_the_profile_in_the_env_file_the_db_is_there(tmp_path):
     (tmp_path / ".env").write_text("COMPOSE_PROFILES=db\n")
     config = _config(tmp_path, _base_env())
     assert "db" in config["services"]
+
+
+def _env_map(config: dict, service: str) -> dict[str, str]:
+    """The environment of a service as a dict (the config holds a dict or a list)."""
+    env = config["services"][service]["environment"]
+    if isinstance(env, list):
+        return dict(item.split("=", 1) for item in env)
+    return dict(env)
+
+
+def test_the_ui_service_reads_the_allowed_hosts_setting(tmp_path):
+    # A tunnel to another local port (the guide, the step 9): the setting
+    # KENWEAVE_UI_ALLOWED_HOSTS from the .env of the install folder goes to the
+    # ui service. Without the line in the .env, the value is empty, and the app
+    # falls back to the default hosts (a test in test_web).
+    config = _config(tmp_path, _base_env())
+    assert _env_map(config, "ui")["KENWEAVE_UI_ALLOWED_HOSTS"] == ""
+    (tmp_path / ".env").write_text("KENWEAVE_UI_ALLOWED_HOSTS=127.0.0.1:18090\n")
+    config = _config(tmp_path, _base_env())
+    assert _env_map(config, "ui")["KENWEAVE_UI_ALLOWED_HOSTS"] == "127.0.0.1:18090"
+
+
+def test_the_ui_service_reads_the_admin_writes_setting(tmp_path):
+    # The admin writes of the web app (the guide, after the step 9): the setting
+    # KENWEAVE_UI_ADMIN_WRITES from the .env of the install folder goes to the ui
+    # service. Without the line in the .env, the value is empty, and the writes
+    # stay off (the app turns them on only for the value 1).
+    config = _config(tmp_path, _base_env())
+    assert _env_map(config, "ui")["KENWEAVE_UI_ADMIN_WRITES"] == ""
+    (tmp_path / ".env").write_text("KENWEAVE_UI_ADMIN_WRITES=1\n")
+    config = _config(tmp_path, _base_env())
+    assert _env_map(config, "ui")["KENWEAVE_UI_ADMIN_WRITES"] == "1"

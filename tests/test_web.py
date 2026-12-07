@@ -17,6 +17,7 @@ from kenweave.db import make_pool
 from kenweave.migrate import migrate
 from kenweave.scope import authenticate, hash_key
 from kenweave.seed import DEV_KEYS
+from kenweave.web import security
 from kenweave.web.app import build_ui_app
 
 from .conftest import World, _fresh_database
@@ -771,6 +772,18 @@ def test_host_header_check(client):
         assert client.post("/people/new", headers={"Host": host}).status_code == 400, host
     assert client.get("/", headers={"Host": "localhost:8090"}).status_code == 200
     assert client.get("/", headers={"Host": "LOCALHOST:8090"}).status_code == 200
+
+
+def test_allowed_hosts_an_empty_setting_gives_the_default_hosts(monkeypatch):
+    # The Compose file of the install passes the setting to the ui service with
+    # an empty default (${KENWEAVE_UI_ALLOWED_HOSTS:-}). An empty value must fall
+    # back to the default hosts, so the web app of a new install accepts
+    # 127.0.0.1:8090 and localhost:8090.
+    monkeypatch.setenv("KENWEAVE_UI_ALLOWED_HOSTS", "")
+    monkeypatch.delenv("PEOPLE_UI_ALLOWED_HOSTS", raising=False)
+    assert security.allowed_hosts() == security.DEFAULT_HOSTS
+    monkeypatch.setenv("KENWEAVE_UI_ALLOWED_HOSTS", "127.0.0.1:18090,127.0.0.1:8090,localhost:8090")
+    assert security.allowed_hosts() == ("127.0.0.1:18090", "127.0.0.1:8090", "localhost:8090")
 
 
 def test_origin_check(client):
@@ -2395,7 +2408,7 @@ def test_the_key_forms_depend_on_the_setting(pool, monkeypatch):
     ):
         assert f"/admin/keys/family-bot/{action}" not in html
     key_page = make_client(pool).get("/keys/family-bot").text
-    for action in ("role", "kind", "person", "revoke", "disable", "requester-key"):
+    for action in ("role", "kind", "person", "revoke", "disable", "requester-key", "default"):
         assert f"/admin/keys/family-bot/{action}" in key_page
     # The grant form is on the page of a key that does not hold a label of the page
     # key: family_bot holds both, network_bot holds none.
@@ -2420,7 +2433,64 @@ def test_the_web_refuses_to_revoke_the_default_label(pool, monkeypatch, world):
     assert r.status_code == 200
     r = post(c, "/admin/keys/default-web-key/revoke", {"label": "family"})
     assert r.status_code == 400
-    assert "Grant one more label and change the default, or disable the key." in r.text
+    # The error names the fix: change the default label first.
+    assert "Change the default label first" in r.text
+    assert "kenweave keys default" in r.text
+
+
+def test_the_web_changes_the_default_label_of_a_key(pool, monkeypatch, world):
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    c = make_client(pool)
+    r = post(
+        c,
+        "/admin/keys",
+        {
+            "name": "default-label-web-key",
+            "access": "write",
+            "labels": "family,daycare",
+            "fields": "",
+            "default_label": "family",
+        },
+    )
+    assert r.status_code == 200
+
+    def default_of(name: str) -> str | None:
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            row = conn.execute(
+                "SELECT d.display_name FROM keys k"
+                " LEFT JOIN entities d ON d.id = k.default_label_id"
+                " WHERE k.name = %s",
+                (name,),
+            ).fetchone()
+        return row["display_name"]
+
+    # The control on the key page sets the other label the key holds.
+    r = post(c, "/admin/keys/default-label-web-key/default", {"label": "daycare"})
+    assert r.status_code == 303
+    assert default_of("default-label-web-key") == "daycare"
+    # The audit row, as the other key changes.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        key_id = str(
+            conn.execute("SELECT id FROM keys WHERE name = 'default-label-web-key'").fetchone()[
+                "id"
+            ]
+        )
+        row = conn.execute(
+            "SELECT action, target_type, target_id, new_values FROM audit_log"
+            " WHERE tool = 'set_key_default_label'"
+        ).fetchone()
+    assert row["action"] == "update" and row["target_type"] == "key"
+    assert str(row["target_id"]) == key_id
+    assert row["new_values"]["default_label"] == "daycare"
+    # A label the key does not hold is refused, and the default stays.
+    r = post(c, "/admin/keys/default-label-web-key/default", {"label": "work"})
+    assert r.status_code == 400
+    assert "does not hold the label" in r.text
+    assert default_of("default-label-web-key") == "daycare"
+    # A key that writes needs a default label, so the clear is refused.
+    r = post(c, "/admin/keys/default-label-web-key/default", {"label": ""})
+    assert r.status_code == 400
+    assert "needs a default label" in r.text
 
 
 def test_make_a_key_with_the_admin_role(pool, monkeypatch, world):

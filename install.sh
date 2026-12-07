@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # The install script of Kenweave (the open-source release plan, part 2).
 #
-# It checks Docker and Docker Compose, makes the install folder (default
-# ~/kenweave), copies the Compose file of the release, runs `kenweave init` in
-# the image (phase 1, then Postgres, then phase 2), starts the stack and waits
-# for /health. It prints the next steps: the web app URL, the path of keys.txt
-# and the MCP config for the first client.
+# It checks Docker and Docker Compose, an existing install of the Compose
+# project kenweave, and the ports 8000 and 8090 on 127.0.0.1 (a new run only),
+# makes the install folder (default ~/kenweave), copies the Compose file of the
+# release, runs `kenweave init` in the image (phase 1, then Postgres, then
+# phase 2), starts the stack and waits for /health. It prints the next steps:
+# the web app URL, the path of keys.txt and the MCP config for the first client.
 #
 # The option --no-db installs with the Postgres of this machine: it writes the
 # settings files and stops. It makes no database and starts no db container.
@@ -13,11 +14,15 @@
 # script with --finish. A Postgres on a remote server is not supported: for it,
 # use the normal install.
 #
-# It needs no root, and it changes nothing outside the install folder. Do not
-# run it with `curl | sh`: download the script, read it, and then run it.
+# It needs no root. It makes the install folder, one Docker network, one
+# volume (the normal install only), the images, three containers (two with
+# --no-db) and the two ports 8000 and 8090 on 127.0.0.1. Do not run it with
+# `curl | sh`: download the script, read it, and then run it.
 #
 # Options for the tests now: --image REF uses a local image, and --compose PATH
-# a local Compose file.
+# a local Compose file. The environment KENWEAVE_TEST_PORTS, two space-separated
+# ports, uses other ports for the port check of a new run, because the fixed
+# ports 8000 and 8090 may be in use on the machine of the test.
 #
 # The script needs a Compose version that holds required: false of the
 # depends_on of the install Compose file. The minimum version is 2.20.2.
@@ -28,7 +33,7 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.1.0-rc1"
+RELEASE_TAG="v0.1.0-rc2"
 
 DIR="$HOME/kenweave"
 IMAGE=""
@@ -59,9 +64,10 @@ cleanup() {
 trap cleanup EXIT
 
 usage() {
-  cat <<EOF
+  # A quoted heredoc: the text holds backticks, and an unquoted heredoc runs them.
+  cat <<'EOF'
 Usage: install.sh [--dir FOLDER] [--image REF] [--compose PATH] [--yes]
-                  [--owner-name NAME] [--first-label LABEL] [--bot-name NAME]
+                  [--owner-name NAME] [--bots family,network]
                   [--no-db] [--finish]
 
 Installs the store in FOLDER (default: ~/kenweave). It refuses to run over an
@@ -84,8 +90,7 @@ while [ $# -gt 0 ]; do
     --compose) COMPOSE="$2"; shift 2 ;;
     --yes) INIT_ARGS+=("--yes"); shift ;;
     --owner-name) INIT_ARGS+=("--owner-name" "$2"); shift 2 ;;
-    --first-label) INIT_ARGS+=("--first-label" "$2"); shift 2 ;;
-    --bot-name) INIT_ARGS+=("--bot-name" "$2"); shift 2 ;;
+    --bots) INIT_ARGS+=("--bots" "$2"); shift 2 ;;
     --no-db) NO_DB=1; shift ;;
     --finish) FINISH=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -150,9 +155,28 @@ command -v curl >/dev/null 2>&1 ||
   fail "curl is not in the PATH. The script needs curl to wait for /health. Install curl, and run this script again."
 
 if [ "$FINISH" = 0 ]; then
-  # 2. The install folder. The script does not run over an existing install.
+  # 2. An existing install of the Compose project, and the two ports, before any
+  #    container starts. A second install next to the first is not possible: the
+  #    project name is fixed to kenweave, and the ports 8000 and 8090 are fixed
+  #    in the Compose file. The check finds the containers and the volumes of the
+  #    project by the Compose label, and the ports on the loopback, so a port
+  #    conflict shows before the db container starts. The --finish run skips the
+  #    check, because phase 1 made the project of that install.
+  if [ -n "$(docker ps -a -q --filter label=com.docker.compose.project=kenweave)" ]; then
+    fail "a container of the Compose project kenweave exists. An install of Kenweave exists, and the script does not run a second install next to it. Remove the install first (the section 'Remove an install' in the guide: https://github.com/kenweave/kenweave/blob/main/docs/install.md), and run the script again."
+  fi
+  if [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=kenweave)" ]; then
+    fail "a volume of the Compose project kenweave exists. An install of Kenweave exists, and the script does not run a second install next to it. Remove the install first (the section 'Remove an install' in the guide: https://github.com/kenweave/kenweave/blob/main/docs/install.md), and run the script again."
+  fi
+  for port in ${KENWEAVE_TEST_PORTS:-8000 8090}; do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      fail "the port $port on 127.0.0.1 is in use. The store needs the port 8000 and the web app the port 8090, free on 127.0.0.1. Find the process with: ss -ltnp | grep :$port. Free the port, and run the script again."
+    fi
+  done
+
+  # 3. The install folder. The script does not run over an existing install.
   if [ -d "$DIR" ] && [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
-    fail "the folder $DIR is not empty. There is an install there, and the script does not run over an existing install. Remove the folder first if you want a new install, or use --dir for another folder."
+    fail "the folder $DIR is not empty. An install exists there, and the script does not run over an existing install. Remove the install first (the section 'Remove an install' in the guide: https://github.com/kenweave/kenweave/blob/main/docs/install.md), and run the script again."
   fi
   if [ ! -d "$DIR" ]; then
     mkdir -p "$DIR"
@@ -160,7 +184,7 @@ if [ "$FINISH" = 0 ]; then
   fi
   echo "The install folder: $DIR"
 
-  # 3. The Compose file of the release. The order: the file given with --compose,
+  # 4. The Compose file of the release. The order: the file given with --compose,
   # the file next to the script (a checkout), and the download of the release.
   # The script of a release holds its own tag (the export writes it), so the
   # downloaded script takes the file of its own release. KENWEAVE_TAG is an override.
@@ -181,7 +205,7 @@ if [ "$FINISH" = 0 ]; then
     fi
   fi
 
-  # 4. Phase 1: the settings and the password of the database, before Postgres starts.
+  # 5. Phase 1: the settings and the password of the database, before Postgres starts.
   # The Compose file lists .env.secrets for every service, and Compose needs the file
   # to exist to parse the project. The script makes it empty here (the mode 600), and
   # `kenweave init` fills it in phase 1.
@@ -201,7 +225,7 @@ if [ "$FINISH" = 0 ]; then
   fi
 
   if [ "$NO_DB" = 1 ]; then
-    # 5. The --no-db install stops here: the Postgres of this machine is not
+    # 6. The --no-db install stops here: the Postgres of this machine is not
     #    touched.
     # The subnet of the network, for the line of pg_hba.conf. The run of phase 1
     # made the network, and Docker picked the subnet from its pool. The install
@@ -262,7 +286,7 @@ else
     fail "the folder $DIR holds no docker-compose.yaml. It is not a --no-db install. Use --dir for the install folder."
 fi
 
-# 6. Start Postgres (the normal install) or check that the Postgres of this
+# 7. Start Postgres (the normal install) or check that the Postgres of this
 #    machine answers (the --no-db install), before phase 2.
 if [ "$FINISH" = 0 ]; then
   # From here on, the run has started a container (the db, then the stack). A
@@ -298,7 +322,7 @@ else
   fi
 fi
 
-# 7. Phase 2: the migrations and the first keys, after the database answers.
+# 8. Phase 2: the migrations and the first keys, after the database answers.
 # As the user of this machine, as phase 1: the keys.txt is owned by that user.
 # In the --finish mode the phase 2 gets --force: a rerun after a partial run
 # finds the rows of the first run. The --force makes no new row that exists,
@@ -309,7 +333,7 @@ finish_args=()
   --user "$(id -u):$(id -g)" -v "$DIR:/work" store \
   kenweave init --phase 2 --dir /work ${INIT_ARGS[@]+"${INIT_ARGS[@]}"} ${finish_args[@]+"${finish_args[@]}"}
 
-# 8. Start the stack and wait until /health answers.
+# 9. Start the stack and wait until /health answers.
 # The db container shows "Recreate" in this up. That is harmless: phase 2 wrote
 # the key of the web app into .env.secrets, and the env_file of the db container
 # changed, so Compose applies the new file. The data of the db is in a volume
@@ -333,7 +357,7 @@ if [ "$code" != "200" ]; then
   echo "Warning: the web app did not answer yet (HTTP $code). Look at the logs: ${COMPOSE_CMD[*]} -p kenweave -f $COMPOSE_IN logs ui" >&2
 fi
 
-# 9. The next steps.
+# 10. The next steps.
 echo
 echo "The install is done. The next steps:"
 echo

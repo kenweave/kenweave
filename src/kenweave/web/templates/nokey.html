@@ -2,9 +2,13 @@
 {% block title %}No key{% endblock %}
 {% block content %}
 <h1>No valid key</h1>
-<p class="alert alert-error">The web app has no valid store key. Make a key, then set <code>KENWEAVE_UI_KEY</code> and restart the web app.</p>
-<pre>kenweave labels add family
-kenweave keys add --name <your name> --access write --labels all \
+<p class="alert alert-error">The web app has no valid store key. Make a key, put it in the setting <code>KENWEAVE_UI_KEY</code>, and restart the web app.</p>
+<p>Make the key with the store container of the install. The service of the install is <code>store</code>. The key command prints the key one time.</p>
+<pre>docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm store \
+    kenweave keys add --name owner --access write --labels all \
     --fields all --default-label family</pre>
-<p class="muted small">In Docker Compose, put <code>docker compose exec server</code> before each command. The key command prints the key one time.</p>
+<p>The key of the web app goes in the file <code>.env.secrets</code> of the install, as <code>KENWEAVE_UI_KEY</code>. Then run <code>docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui</code>.</p>
+<p>The keys of the other clients go in the config of the client. A client that talks to the MCP server uses the header <code>X-Kenweave-Key</code>, and the value of the key in the config of the client or of the gateway.</p>
+<p>A bot in a container on the same machine cannot reach the store at <code>127.0.0.1</code>. That address is the container itself. Attach the bot to the network of the store, <code>kenweave_default</code>, and give the bot the URL <code>http://store:8000/mcp</code>. A bot behind a gateway keeps the local URL, and the key goes in the config of the gateway as a static header, as in the guide.</p>
+<p>For the write tools, a bot also needs a requester. Install the plugin <code>people-requester</code> of the store, as in <a href="https://github.com/kenweave/kenweave/blob/main/docs/howtos/hermes-requester.md">docs/howtos/hermes-requester.md</a>. The plugin is optional for a key that only reads.</p>
 {% endblock %}

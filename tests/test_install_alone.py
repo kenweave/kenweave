@@ -12,6 +12,7 @@ and fails, and the failure must not leave the install folder.
 
 import os
 import re
+import socket
 import subprocess
 from pathlib import Path
 
@@ -19,8 +20,37 @@ ROOT = Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "install.sh"
 
 
+def _free_ports(count: int) -> list[int]:
+    """Free local ports, for the port check of the script in the tests.
+
+    The script checks the fixed ports 8000 and 8090, and they may be in use on
+    the machine of the test. The test gives the script other ports through
+    KENWEAVE_TEST_PORTS. A bound port that no connection touches is free again
+    when the socket closes.
+    """
+    ports: list[int] = []
+    for candidate in range(20000, 21000):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", candidate))
+        except OSError:
+            s.close()
+            continue
+        s.close()
+        ports.append(candidate)
+        if len(ports) == count:
+            return ports
+    raise AssertionError("no free ports found for the test")
+
+
 def _stub_dir(
-    tmp_path: Path, curl_log: Path, stack: bool = False, subnet: str = "", log: Path | None = None
+    tmp_path: Path,
+    curl_log: Path,
+    stack: bool = False,
+    subnet: str = "",
+    log: Path | None = None,
+    containers: str = "",
+    volumes: str = "",
 ) -> Path:
     """A bin folder with a stub docker (it answers the checks) and a stub curl
     (it logs the URL and fails, so no network and no download). With stack, the
@@ -29,7 +59,10 @@ def _stub_dir(
     its tries without a delay. With subnet, the stub docker answers the network
     inspect with that subnet, as the run of a --no-db install reads it. With
     log, the stub docker writes every call to the file, so a test can check
-    the arguments of a call."""
+    the arguments of a call. With containers or volumes, the stub docker
+    answers the checks of the Compose project kenweave (the docker ps and the
+    docker volume ls by the label) with that value, as a second install finds
+    an existing container or volume of the project."""
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
@@ -45,6 +78,12 @@ def _stub_dir(
         lines.append(f"  network*) echo {subnet} ;;\n")
     if stack:
         lines.append("  inspect*) echo healthy ;;\n")
+    lines += [
+        '  "ps -a -q --filter label=com.docker.compose.project=kenweave")'
+        f' echo "{containers}" ;;\n',
+        '  "volume ls -q --filter label=com.docker.compose.project=kenweave")'
+        f' echo "{volumes}" ;;\n',
+    ]
     lines.append("  *) exit 0 ;;\n")
     lines.append("esac\n")
     docker.write_text("".join(lines))
@@ -73,10 +112,23 @@ def _run(
     stack: bool = False,
     subnet: str = "",
     log: Path | None = None,
+    containers: str = "",
+    volumes: str = "",
 ):
     full_env = os.environ.copy()
     full_env.pop("KENWEAVE_TAG", None)
-    bin_dir = _stub_dir(tmp_path, tmp_path / "curl.log", stack=stack, subnet=subnet, log=log)
+    # The port check of the script uses other ports in the test, because the
+    # fixed ports 8000 and 8090 may be in use on the machine of the test.
+    full_env["KENWEAVE_TEST_PORTS"] = " ".join(str(p) for p in _free_ports(2))
+    bin_dir = _stub_dir(
+        tmp_path,
+        tmp_path / "curl.log",
+        stack=stack,
+        subnet=subnet,
+        log=log,
+        containers=containers,
+        volumes=volumes,
+    )
     full_env["PATH"] = str(bin_dir) + os.pathsep + full_env["PATH"]
     if env:
         full_env.update(env)
@@ -181,6 +233,156 @@ def test_a_failed_run_keeps_a_folder_that_existed_before(tmp_path):
     assert "the download of the Compose file from the tag v0.0.0-fixture failed" in result.stderr
     assert out.exists()
     assert not any(out.iterdir()), "the run must not leave files in a folder it does not own"
+
+
+def _hold_port(port: int) -> socket.socket | None:
+    """Hold the local port, so the port check of the script finds it in use.
+
+    When the port is in use already, the check finds it in use also, and the
+    test holds without a listener of its own.
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", port))
+        s.listen(1)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+def _project_calls(call_log: Path) -> list[str]:
+    """The compose calls of the Compose project kenweave (the run and the up).
+
+    The checks of a new run must run before any of them.
+    """
+    if not call_log.exists():
+        return []
+    return [c for c in call_log.read_text().splitlines() if " -p kenweave " in c]
+
+
+def test_a_container_of_the_project_stops_a_new_run(tmp_path):
+    # A second install next to the first is not possible: the project name is
+    # fixed to kenweave, and the ports are fixed in the Compose file. A container
+    # of the project, also a stopped one, stops the run before any container
+    # starts. The error points to the section 'Remove an install', and it gives
+    # no --dir, because --dir makes no second install.
+    script = _alone_script(tmp_path)
+    (tmp_path / "docker-compose.install.yml").write_text("services: {}\n")
+    out = tmp_path / "out"
+    call_log = tmp_path / "docker.log"
+    result = _run(
+        script, ["--yes", "--dir", str(out)], tmp_path, log=call_log, containers="0123456789abcdef"
+    )
+    assert result.returncode != 0
+    assert "a container of the Compose project kenweave exists" in result.stderr
+    assert "Remove an install" in result.stderr
+    assert "--dir" not in result.stderr
+    # The check runs before the install folder is made, and before any compose
+    # call of the project.
+    assert not out.exists()
+    assert not _project_calls(call_log)
+
+
+def test_a_volume_of_the_project_stops_a_new_run(tmp_path):
+    # A volume of the project is what stays after a down without -v: the data of
+    # the first install. The run stops for it, also when the install folder is
+    # gone.
+    script = _alone_script(tmp_path)
+    (tmp_path / "docker-compose.install.yml").write_text("services: {}\n")
+    out = tmp_path / "out"
+    call_log = tmp_path / "docker.log"
+    result = _run(
+        script,
+        ["--yes", "--dir", str(out)],
+        tmp_path,
+        log=call_log,
+        containers="",
+        volumes="abcdef0123456789",
+    )
+    assert result.returncode != 0
+    assert "a volume of the Compose project kenweave exists" in result.stderr
+    assert "Remove an install" in result.stderr
+    assert "--dir" not in result.stderr
+    assert not out.exists()
+    assert not _project_calls(call_log)
+
+
+def test_finish_does_not_check_the_project_or_the_ports(tmp_path):
+    # The --finish run runs on a --no-db install, and phase 1 made the project of
+    # that install. The checks of a new run do not run: the stub that answers a
+    # container of the project is never reached. The run stops at the
+    # reachability check, because the Postgres on the port 1 does not answer.
+    script = _alone_script(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / ".env").write_text(
+        "KENWEAVE_DB_HOST=127.0.0.1\nKENWEAVE_DB_PORT=1\nKENWEAVE_DB_NAME=kenweave\n"
+    )
+    (out / ".env.secrets").write_text(
+        "KENWEAVE_DB_USER=kenweave\n" + "KENWEAVE_DB_PASSWORD" + "=x\n"
+    )
+    (out / "docker-compose.yaml").write_text("services: {}\n")
+    call_log = tmp_path / "docker.log"
+    result = _run(
+        script,
+        ["--finish", "--dir", str(out)],
+        tmp_path,
+        log=call_log,
+        containers="0123456789abcdef",
+    )
+    assert result.returncode != 0
+    assert "does not answer" in result.stderr
+    assert "the Compose project kenweave exists" not in result.stderr
+    calls = call_log.read_text().splitlines()
+    assert not [c for c in calls if c.startswith("ps ") or c.startswith("volume ")], calls
+
+
+def test_a_port_in_use_stops_the_run_before_any_compose_call(tmp_path):
+    # The port check uses the /dev/tcp of the shell, so it needs no ss and no
+    # lsof. It runs before the db container starts, so a port conflict shows
+    # before any container starts, and the error names the port and the command
+    # to find the process. It gives no --dir, because --dir makes no second
+    # install.
+    script = _alone_script(tmp_path)
+    (tmp_path / "docker-compose.install.yml").write_text("services: {}\n")
+    out = tmp_path / "out"
+    call_log = tmp_path / "docker.log"
+    free = _free_ports(2)
+    held = _hold_port(free[0])
+    try:
+        result = _run(
+            script,
+            ["--yes", "--dir", str(out)],
+            tmp_path,
+            log=call_log,
+            env={"KENWEAVE_TEST_PORTS": f"{free[0]} {free[1]}"},
+        )
+    finally:
+        if held is not None:
+            held.close()
+    assert result.returncode != 0
+    assert f"the port {free[0]} on 127.0.0.1 is in use" in result.stderr
+    assert "ss -ltnp" in result.stderr
+    assert "--dir" not in result.stderr
+    assert not out.exists()
+    assert not _project_calls(call_log)
+
+
+def test_a_non_empty_folder_stops_the_run_without_the_dir_hint(tmp_path):
+    # The error for a folder that is not empty points to the section 'Remove an
+    # install'. It gives no --dir, because a second install next to the first is
+    # not possible (the project name and the ports are fixed).
+    script = _alone_script(tmp_path)
+    (tmp_path / "docker-compose.install.yml").write_text("services: {}\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "a file").write_text("x")
+    result = _run(script, ["--yes", "--dir", str(out)], tmp_path)
+    assert result.returncode != 0
+    assert "is not empty" in result.stderr
+    assert "Remove an install" in result.stderr
+    assert "--dir" not in result.stderr
 
 
 def test_a_failed_health_check_keeps_the_folder(tmp_path):
@@ -326,3 +528,31 @@ def test_the_guide_password_block_reads_the_value_from_the_environment(tmp_path)
     stdin = psql_stdin_log.read_text()
     assert "ALTER ROLE kenweave PASSWORD" in stdin
     assert value in stdin
+
+
+def test_the_upgrade_section_names_the_install_compose_file():
+    # The section "Upgrade an install" of the guide: the commands name the Compose
+    # file of the install (~/kenweave/docker-compose.yaml), and the section holds no
+    # `kenweave admin`, because the commands run through the Compose file. The section
+    # holds a pg_dump command, so the check for a password in a URL runs on it.
+    guide = (ROOT / "docs" / "install.md").read_text()
+    start = guide.index("## Upgrade an install")
+    end = guide.index("## Remove an install")
+    assert start < end
+    section = guide[start:end]
+    blocks = re.findall(r"```\n(.*?)```", section, flags=re.DOTALL)
+    assert blocks
+    for block in blocks:
+        for line in block.splitlines():
+            if "docker compose" in line:
+                assert "-f ~/kenweave/docker-compose.yaml" in line
+    # The dump and the restore run in the db container of the install, and the
+    # download puts the Compose file of the new tag in the place of the old one.
+    assert "pg_dump -U kenweave kenweave" in section
+    assert "chmod 600" in section
+    assert "docker-compose.yaml.old" in section
+    assert "docker-compose.install.yml" in section
+    assert "kenweave admin" not in section
+    # A password in a URL, also in the form of the mask that the file tooling of the
+    # build machine can leave in its place (the mask matches the character classes).
+    assert re.search(r"postgres(ql)?://[^/@\s]+:[^@\s]+@", section) is None

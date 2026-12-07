@@ -391,6 +391,80 @@ def test_keys_revoke_refuses_the_default_label(conn):
     assert row["labels"] == ["sailing"]
 
 
+def test_keys_default_sets_a_label_the_key_holds(conn):
+    keys.add_label(conn, "friends")
+    keys.add_label(conn, "gym")
+    keys.add_key(conn, "sam", "write", ["friends", "gym"], [], "friends")
+    keys.set_default_label(conn, "sam", "gym")
+    row = next(k for k in keys.list_keys(conn) if k["name"] == "sam")
+    assert row["default_label"] == "gym"
+    # The key without a default label may hold one now, and a write key may not.
+    keys.add_key(conn, "ria", "read", ["friends", "gym"], [])
+    keys.set_default_label(conn, "ria", "friends")
+    row = next(k for k in keys.list_keys(conn) if k["name"] == "ria")
+    assert row["default_label"] == "friends"
+    # The unknown key and the unknown label are errors.
+    with pytest.raises(StoreError, match="No key named"):
+        keys.set_default_label(conn, "nope", "friends")
+    with pytest.raises(StoreError, match="does not exist"):
+        keys.set_default_label(conn, "sam", "nope")
+
+
+def test_keys_default_refuses_a_label_the_key_does_not_hold(conn):
+    keys.add_label(conn, "friends")
+    keys.add_label(conn, "gym")
+    keys.add_key(conn, "sam", "read", ["friends"], [])
+    with pytest.raises(StoreError, match="does not hold the label"):
+        keys.set_default_label(conn, "sam", "gym")
+
+
+def test_keys_default_clear_leaves_no_default_on_a_key_that_reads(conn):
+    keys.add_label(conn, "friends")
+    keys.add_key(conn, "ria", "read", ["friends"], [])
+    keys.clear_default_label(conn, "ria")
+    row = next(k for k in keys.list_keys(conn) if k["name"] == "ria")
+    assert row["default_label"] is None
+    # A key that writes needs a default label, so the clear is refused.
+    keys.add_key(conn, "sam", "write", ["friends"], [], "friends")
+    with pytest.raises(StoreError, match="default label"):
+        keys.clear_default_label(conn, "sam")
+    with pytest.raises(StoreError, match="No key named"):
+        keys.clear_default_label(conn, "nope")
+
+
+def test_cli_keys_default_sets_and_clears_the_default_label(conn, capsys):
+    keys.add_label(conn, "friends")
+    keys.add_label(conn, "gym")
+    keys.add_key(conn, "sam", "write", ["friends", "gym"], [], "friends")
+    args = admin_cli.build_parser().parse_args(
+        ["keys", "default", "--name", "sam", "--label", "gym"]
+    )
+    assert admin_cli._dispatch(conn, args) == 0
+    assert "The default label of the key 'sam' is now 'gym'." in capsys.readouterr().out
+    keys.add_key(conn, "ria", "read", ["friends"], [])
+    args = admin_cli.build_parser().parse_args(["keys", "default", "--name", "ria", "--clear"])
+    assert admin_cli._dispatch(conn, args) == 0
+    assert "The key 'ria' has no default label." in capsys.readouterr().out
+    # The two forms do not go together.
+    args = admin_cli.build_parser().parse_args(
+        ["keys", "default", "--name", "ria", "--label", "friends", "--clear"]
+    )
+    assert admin_cli._dispatch(conn, args) == 2
+
+
+def test_keys_revoke_the_default_label_names_the_fix(conn):
+    keys.add_label(conn, "friends")
+    keys.add_label(conn, "gym")
+    keys.add_key(conn, "sam", "write", ["friends", "gym"], [], "friends")
+    with pytest.raises(StoreError, match="kenweave keys default"):
+        keys.revoke_labels(conn, "sam", ["friends"])
+    # Change the default label, and the revoke of the old default works.
+    keys.set_default_label(conn, "sam", "gym")
+    keys.revoke_labels(conn, "sam", ["friends"])
+    row = next(k for k in keys.list_keys(conn) if k["name"] == "sam")
+    assert row["labels"] == ["gym"]
+
+
 def test_labels_set_replaces_the_label_list(conn):
     keys.add_label(conn, "friends")
     keys.add_label(conn, "gym")

@@ -1,12 +1,49 @@
 # Install Kenweave
 
-One guide for a person and an agent. It installs the store on a server with Docker, or on a laptop for a try. The install takes 2 to 4 minutes on a fast network, without the build of the image. The script needs no root. The install of Docker and the group of Docker need root. It changes nothing outside the install folder, by default `~/kenweave`.
+One guide for a person and an agent. It installs the store on a server with Docker, or on a laptop for a try. The install takes 1 to 4 minutes on a fast network, without the build of the image. The script needs no root. The install of Docker and the group of Docker need root. The script makes the install folder, by default `~/kenweave`, one Docker network, one volume (the normal install only), the images, three containers (two with `--no-db`) and the two ports 8000 and 8090 on 127.0.0.1.
 
 ## The rule for an agent
 
 Run the commands of this guide one by one. Do not read `keys.txt` or `.env.secrets`, and do not print their content. The user pastes each key into the place that uses it. A key of a bot belongs in the config of that bot, not in a chat.
 
 After each step, run the check and look for the expected result. When a check fails, do the step of the part "When the check fails".
+
+## The requirements
+
+The install needs the items below. Each item has a check. The step 1 covers Docker, Compose and curl, and it holds the install for the package that is missing.
+
+The check commands are for Linux. On macOS, Docker Desktop shows the memory and the disk of Docker, in the menu Settings, Resources.
+
+- Docker with Docker Compose v2.20.2 or newer:
+```
+docker compose version
+```
+Expected: a Compose version line with the version `v2.20.2` or newer.
+- curl:
+```
+curl --version
+```
+Expected: a curl version line.
+- the free ports 8000 and 8090 on 127.0.0.1:
+```
+ss -ltn
+```
+Expected: no line that holds `:8000` or `:8090`.
+- about 0.6 GiB of free memory:
+```
+free -h
+```
+Expected: the line `Mem:` holds about 0.6 GiB or more in the column `available`.
+- about 2 GiB of free disk space for the images, on the disk of Docker:
+```
+df -h /var/lib/docker
+```
+Expected: the line of the disk holds about 2 GiB or more in the column `Avail`.
+- access to Docker Hub:
+```
+curl -s -o /dev/null -w '%{http_code}\n' https://registry-1.docker.io/v2/
+```
+Expected: `401`, the answer of the registry without an auth token. A `000` is no access to the Hub.
 
 ## 1. Docker, Docker Compose and curl are present
 
@@ -41,38 +78,43 @@ Then log out and log in again, or open a new SSH session. The new session sees t
 
 ## 2. Download the install script
 
-Download `install.sh` from a release of the [kenweave repo](https://github.com/kenweave/kenweave). Put the tag of the release in the variable `KENWEAVE_TAG`. The releases page of the repo holds the tags. Until the first release, take the file from a checkout of the repo.
+Run the download in the home folder, never in the install folder. The step 4 refuses an install folder that is not empty, and the download must not put a file into it.
+
+Download `install.sh` from a release of the [kenweave repo](https://github.com/kenweave/kenweave). Put the tag of the release in the variable `KENWEAVE_TAG`. The variable is only for the URL of the download. The script holds the tag of its own release, so the download of the script is the script of the tag in the URL. The releases page of the repo holds the tags. Until the first release, take the file from a checkout of the repo.
 
 ```
+cd ~
 KENWEAVE_TAG=v0.1.0
 curl -fsSL -o install.sh "https://raw.githubusercontent.com/kenweave/kenweave/$KENWEAVE_TAG/install.sh"
 ```
 
 The script of a release holds the tag of its own release. Without a Compose file next to it, the script downloads the Compose file of that release from the kenweave repo. The script works alone.
 
-Expected: the file exists, with size:
+Expected: the file exists in the home folder, with size:
 
 ```
-ls -l install.sh
+ls -l ~/install.sh
 ```
 
 When the check fails: check the network and the tag of the release. Until the first release, copy `install.sh` from a checkout of the repo instead.
 
 ## 3. Read the script
 
-Open `install.sh` and read it. The script checks Docker, makes the install folder, runs `kenweave init` in the image, starts the stack and waits for `/health`. It needs no root, and it changes nothing outside the install folder. Do not run a script that you have not read.
+Open `~/install.sh` and read it. The script checks Docker, an existing install of the Compose project, the two ports on 127.0.0.1, makes the install folder, runs `kenweave init` in the image, starts the stack and waits for `/health`. It needs no root. Do not run a script that you have not read.
 
 ## 4. Run the script
 
 ```
-bash install.sh --yes
+bash ~/install.sh --yes
 ```
 
-Without `--yes`, the script asks for the name of the web app key, the name of the first bot key and the label of the first bot. With `--yes`, it takes the defaults: `owner`, `first-bot` and `family`. For your own names, give the options:
+Without `--yes`, the script asks for the name of the web app key and for the bots. With `--yes`, it takes the defaults: the key `owner` and both bots. For your own choices, give the options:
 
 ```
-bash install.sh --owner-name <name> --bot-name <name> --first-label <label>
+bash ~/install.sh --owner-name <name> --bots family,network
 ```
+
+The value of `--bots` is a comma list of `family` and `network`, or `both`. The default is both. Each bot gets a key: `family` makes the key `family-bot` with the label `family`, and `network` makes the key `network-bot` with the label `work`.
 
 Expected: the script ends with the next steps, and the exit code is 0.
 
@@ -82,10 +124,11 @@ When the check fails: read the last lines of the output.
 
 - "Docker is not in the PATH" or "Docker is not running": start Docker, and run the script again.
 - "the download of the Compose file from the tag ... failed": the tag holds no Compose file, or the network failed. Check the tag of the release (step 2), or run the script with `--compose` and the file `docker-compose.install.yml` of a checkout.
-- "the folder ... is not empty": an install already exists. The script does not run over it. Remove the folder if you want a new install, or use `--dir` for another folder.
+- "a container of the Compose project kenweave exists" or "a volume of the Compose project kenweave exists": an install of Kenweave exists, also when the install folder is empty. The script does not run a second install next to the first, because the project name and the ports are fixed. Remove the install (the section "Remove an install"), and run the script again.
+- "the folder ... is not empty": an install exists in the folder. The script does not run over it. Remove the install (the section "Remove an install"), and run the script again.
+- "the port 8000 on 127.0.0.1 is in use" (or 8090): the script stops before it starts a container. Find the process with `ss -ltnp | grep :8000` (or `ss -ltnp | grep :8090`), free the port, and run the script again.
 - "Postgres did not answer within 60 seconds": look at the logs: `docker compose -p kenweave -f ~/kenweave/docker-compose.yaml logs db`. The install folder stays, with the settings of this run. Remove the install (the section "Remove an install"), and run the script again.
 - "the store did not answer /health within 60 seconds": look at the logs: `docker compose -p kenweave -f ~/kenweave/docker-compose.yaml logs store`. The install folder stays, with the keys and the settings of this run. Remove the install (the section "Remove an install"), and run the script again.
-- a port is in use: find the process with `ss -ltnp | grep :8000`, free the port, and run the script again with `--dir`.
 
 ## 5. The store answers
 
@@ -94,6 +137,8 @@ curl -s http://127.0.0.1:8000/health
 ```
 
 Expected: `ok`
+
+The script pulls the image by its digest, so `docker images` shows the tag as `<none>`. That is normal.
 
 When the check fails: the store waits for Postgres. Wait one minute, and run the check again. If it still fails, look at the logs of the store and the logs of Postgres (step 4).
 
@@ -129,11 +174,12 @@ The command below runs in the store container. It reads the keys of `keys.txt` i
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm --user "$(id -u):$(id -g)" --volume ~/kenweave:/work store kenweave mcp check --dir /work
 ```
 
-Expected: one line per key of `keys.txt`, each with the text "the store answered", for example:
+Expected: at the end of the output, one line per key of `keys.txt`, each with the text "the store answered", and after them the line "All the keys of keys.txt work with the store.". Before them, lines of Compose and an INFO line of the license can show. For example:
 
 ```
 The store answered the tool call with the key 'owner'.
-The store answered the tool call with the key 'first-bot'.
+The store answered the tool call with the key 'family-bot'.
+The store answered the tool call with the key 'network-bot'.
 All the keys of keys.txt work with the store.
 ```
 
@@ -150,6 +196,46 @@ ssh -L 8090:127.0.0.1:8090 <server>
 Expected: `http://127.0.0.1:8090` shows the list of the people. The web app uses the key from `.env.secrets`; `init` put it there, as `KENWEAVE_UI_KEY`.
 
 When the check fails: the tunnel is on the wrong port, or the web app is down. Check the tunnel, then step 6 on the server.
+
+When the local port 8090 is in use on the laptop, use another local port, for example 18090:
+
+```
+ssh -L 18090:127.0.0.1:8090 <server>
+```
+
+The web app accepts only the hosts `127.0.0.1:8090` and `localhost:8090` by default. For the new port, put this line in `~/kenweave/.env`, with your port in place of `<port>`:
+
+```
+KENWEAVE_UI_ALLOWED_HOSTS=127.0.0.1:<port>,127.0.0.1:8090,localhost:8090
+```
+
+Then start the web app again, so it reads the new setting:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
+```
+
+Check on the laptop (the check shows 200):
+
+```
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/
+```
+
+## The admin writes of the web app
+
+The web app has no login. A reader who reaches the port of the web app gets the rights of the key of the web app. For that reason, the writes on the admin pages (the keys and the labels) are off by default.
+
+To turn the writes on, put the line below in `~/kenweave/.env`, and start the web app again:
+
+```
+KENWEAVE_UI_ADMIN_WRITES=1
+```
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
+```
+
+Only the value 1 turns the writes on. To turn them off, remove the line from `.env`, and start the web app again. The settings of the web app go into `.env`, not into `.env.secrets`, because they are not secret.
 
 ## Use an existing Postgres on this machine
 
@@ -209,7 +295,7 @@ Expected: no error, and the list of the databases (`sudo -u postgres psql -l`, w
 ### 2. Run the install without a db container
 
 ```
-bash install.sh --no-db
+bash ~/install.sh --no-db
 ```
 
 Expected: the script writes the two settings files, makes the network `kenweave_default` of the install, and stops, with the next steps. It starts no container, and it makes no password.
@@ -277,7 +363,7 @@ The service `postgresql` restarts all clusters at once. The name of one cluster 
 ### 4. Finish the install
 
 ```
-bash install.sh --finish --dir ~/kenweave
+bash ~/install.sh --finish --dir ~/kenweave
 ```
 
 Expected: the script runs the migrations, makes the keys, starts the store and the web app, waits for `/health` and prints the next steps, as the step 4 above.
@@ -345,6 +431,59 @@ A Hermes bot connects to the server through the gateway, and the tools reach the
 3. The bot calls `find_person` with the key of the bot, and answers with the person.
 
 When the bot finds the person, the install is done. When the bot finds no one, check the key of the config of the client against `keys.txt`, and the label of the person against the label of the key. An agent without an AI client can stop after the step 8 (the store answers a tool call). That check proves that the store answers with the keys.
+
+## Upgrade an install
+
+The store runs the migrations at each start. The version of the images is in the image lines of `~/kenweave/docker-compose.yaml` (the default of `KENWEAVE_IMAGE`). To upgrade to a new tag:
+
+1. Read the release notes of the new tag. A release with a breaking change says so.
+
+2. Make a dump of the database first (the normal install). The dump holds the personal data of the store, so give it the mode 600 and keep it out of a shared folder:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db pg_dump -U kenweave kenweave > ~/kenweave-backup-<date>.sql && chmod 600 ~/kenweave-backup-<date>.sql
+```
+
+For a --no-db install, make the dump with the tools of your Postgres.
+
+3. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag in its place:
+
+```
+KENWEAVE_TAG=v0.1.0
+cp -p ~/kenweave/docker-compose.yaml ~/kenweave/docker-compose.yaml.old
+curl -fsSL -o ~/kenweave/docker-compose.yaml "https://raw.githubusercontent.com/kenweave/kenweave/$KENWEAVE_TAG/docker-compose.install.yml"
+```
+
+4. Download the images of the new tag, and start the stack:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml pull
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
+```
+
+The store runs the new migrations at its start.
+
+5. Run the checks of the steps 5, 6 and 8. And list the keys:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm store kenweave keys list
+```
+
+Expected: the store answers, and the keys and the data are the same as before.
+
+6. The download of the step 3 replaces each local change in `docker-compose.yaml`. The settings of an install go into `.env` (Compose reads them there), and the secrets go into `.env.secrets`. Keep the Compose file of the install without local changes.
+
+7. Going back (the normal install): the migrations go forward only. To go back, put the old Compose file back, remove the database volume, restore the dump into the empty database, and start the stack. The option `--wait` waits until Postgres answers, and `ON_ERROR_STOP` stops the restore at the first error:
+
+```
+mv ~/kenweave/docker-compose.yaml.old ~/kenweave/docker-compose.yaml
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml down -v
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d --wait db
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -v ON_ERROR_STOP=1 -U kenweave -d kenweave < ~/kenweave-backup-<date>.sql
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
+```
+
+The store of the old image finds the migrations already applied, and it answers with the data of the dump.
 
 ## Remove an install
 

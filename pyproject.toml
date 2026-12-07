@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kenweave"
-version = "0.1.0-rc1"
+version = "0.1.0-rc2"
 description = "The scoped people graph for AI agents, as an MCP server. Pre-alpha: in development."
 readme = "README.md"
 license = "Apache-2.0"
@@ -108,4 +108,7 @@ asyncio_default_fixture_loop_scope = "function"
 # for the wheel only. As a global rule it also moved migrations/ in the sdist, and the
 # wheel, built from the sdist, then found no migrations/ (the publish of v0.1.0-rc1).
 [tool.hatch.build.targets.wheel.force-include]
+migrations = "kenweave/migrations"
+# The migrations go into the wheel: a plain pip install must find them.
+[tool.hatch.build.force-include]
 migrations = "kenweave/migrations"
