@@ -28,7 +28,7 @@ The code does not have these yet. The [roadmap](ROADMAP.md) lists them in two gr
 * The full JSON export of the store.
 * The users, the shared spaces and the hosted service.
 
-The install guide and the tool list live in the files `docs/install.md` and `docs/mcp-tools.md`. They come to this repo with the first export.
+To install Kenweave, follow the [install guide](docs/install.md). The guide is for a person and for an agent. The [tool list](docs/mcp-tools.md) describes each MCP tool.
 
 ## Links
 
