@@ -33,7 +33,7 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.1.0-rc3"
+RELEASE_TAG="v0.1.0"
 
 DIR="$HOME/kenweave"
 IMAGE=""

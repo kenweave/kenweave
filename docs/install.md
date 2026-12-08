@@ -84,7 +84,7 @@ Download `install.sh` from a release of the [kenweave repo](https://github.com/k
 
 ```
 cd ~
-KENWEAVE_TAG=v0.1.0-rc3
+KENWEAVE_TAG=v0.1.0
 curl -fsSL -o install.sh "https://raw.githubusercontent.com/kenweave/kenweave/$KENWEAVE_TAG/install.sh"
 ```
 
@@ -165,15 +165,17 @@ Expected: the three files exist, and the owner of each is the user who ran the s
 When the check fails: the script did not finish phase 2. Look at the output of the script and the logs, and run phase 2 again by hand:
 
 ```
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm --user "$(id -u):$(id -g)" -v ~/kenweave:/work store kenweave init --phase 2 --yes --dir /work
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T --user "$(id -u):$(id -g)" -v ~/kenweave:/work store kenweave init --phase 2 --yes --dir /work
 ```
+
+The option `-T` sends no terminal and no stdin to the container, so the command also works in a script.
 
 ## 8. The store answers a tool call
 
 The command below runs in the store container. It reads the keys of `keys.txt` itself, and it makes a tool call to the store with each key. It shows the name of the key, never the value. It needs no AI client, and the agent that runs it never reads `keys.txt`. The option `--volume` mounts the install folder as `/work` in the run, and `--user` is the user of the machine, for the file `keys.txt` with the mode 600.
 
 ```
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm --user "$(id -u):$(id -g)" --volume ~/kenweave:/work store kenweave mcp check --dir /work
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T --user "$(id -u):$(id -g)" --volume ~/kenweave:/work store kenweave mcp check --dir /work
 ```
 
 Expected: at the end of the output, one line per key of `keys.txt`, each with the text "the store answered", and after them the line "All the keys of keys.txt work with the store.". Before them, lines of Compose and an INFO line of the license can show. For example:
@@ -188,12 +190,12 @@ All the keys of keys.txt work with the store.
 The command below lists the keys of the install, with the names, the roles, and the labels of each key:
 
 ```
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm store kenweave keys list
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave keys list
 ```
 
 Expected: one line per key, with the name, the role, and the labels of the key. The list shows no key value.
 
-When the check fails: a line with "the store refused the key" names a key that the store does not accept. Look at the logs of the store. A line with "the store did not answer" means that the store does not run. Do step 5, and run the check again.
+When the check fails: a line with "the store refused the key" names a key that the store does not accept. A key that you disabled shows as refused, and that is correct. Then the check ends with the line "The check needs a key that the store accepts" and a non-zero exit code. Compare the refused names with `keys list`: each refused key must be disabled there, and each active key of keys.txt must show "the store answered". When the list shows a refused key as active, look at the logs of the store. A line with "the store did not answer" means that the store does not run. Do step 5, and run the check again.
 
 ## 9. Reach the web app (on a server)
 
@@ -449,25 +451,37 @@ When the bot finds the person, the install is done. When the bot finds no one, c
 
 The store runs the migrations at each start. The version of the images is in the image lines of `~/kenweave/docker-compose.yaml` (the default of `KENWEAVE_IMAGE`). To upgrade to a new tag:
 
-1. Read the release notes of the new tag. A release with a breaking change says so.
+1. Read the release notes of the new tag in the [releases of the kenweave repo](https://github.com/kenweave/kenweave/releases). The notes of each tag between the old and the new version count. A release with a breaking change says so under "Breaking changes". The version that runs is in the image lines of the Compose file of the install.
 
-2. Make a dump of the database first (the normal install). The dump holds the personal data of the store, so give it the mode 600 and keep it out of a shared folder:
+2. Make a dump of the database first (the normal install). The dump holds the personal data of the store, so give it the mode 600 and keep it out of a shared folder. The `umask` in the command sets the mode before the file exists, so the file never has a wider mode:
 
 ```
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db pg_dump -U kenweave kenweave > ~/kenweave-backup-<date>.sql && chmod 600 ~/kenweave-backup-<date>.sql
+( umask 077 && docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db pg_dump -U kenweave kenweave > ~/kenweave-backup-$(date +%F-%H%M).sql )
 ```
+
+The name holds the date and the time, so a second dump on the same day does not replace the first.
+
+Check the mode of the dump:
+
+```
+ls -l ~/kenweave-backup-*.sql
+```
+
+Expected: each line holds the mode `-rw-------`.
 
 For a --no-db install, make the dump with the tools of your Postgres.
 
-3. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag in its place:
+3. Check the local changes of the Compose file. The download of the step 4 replaces the file, so find the local changes before it. Compare the file with the file of the old tag (the tag in the image lines of the current file), for example a `diff` against a download of the old tag, or a `git diff` when you keep a copy of the file. When it shows local changes, move each setting into `.env` (Compose reads it there) and each secret into `.env.secrets`, before the download. Keep the Compose file of the install without local changes.
+
+4. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag in its place:
 
 ```
-KENWEAVE_TAG=v0.1.0-rc3
+KENWEAVE_TAG=v0.1.0
 cp -p ~/kenweave/docker-compose.yaml ~/kenweave/docker-compose.yaml.old
 curl -fsSL -o ~/kenweave/docker-compose.yaml "https://raw.githubusercontent.com/kenweave/kenweave/$KENWEAVE_TAG/docker-compose.install.yml"
 ```
 
-4. Download the images of the new tag, and start the stack:
+5. Download the images of the new tag, and start the stack:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml pull
@@ -476,27 +490,34 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
 
 The store runs the new migrations at its start.
 
-5. Run the checks of the steps 5, 6 and 8. And list the keys:
+6. Run the checks of the install steps 5, 6 and 8 (the sections "5. The store answers", "6. The web app answers" and "8. The store answers a tool call"). And list the keys:
 
 ```
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm store kenweave keys list
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave keys list
 ```
 
 Expected: the store answers, and the keys and the data are the same as before.
 
-6. The download of the step 3 replaces each local change in `docker-compose.yaml`. The settings of an install go into `.env` (Compose reads them there), and the secrets go into `.env.secrets`. Keep the Compose file of the install without local changes.
+A key that you disabled since the install shows as refused in the check, and that is correct. Then the check ends with the line "The check needs a key that the store accepts" and a non-zero exit code. Compare the refused names with `keys list`: each refused key must be disabled there, and each active key of keys.txt must show "the store answered".
 
-7. Going back (the normal install): the migrations go forward only. To go back, put the old Compose file back, remove the database volume, restore the dump into the empty database, and start the stack. The option `--wait` waits until Postgres answers, and `ON_ERROR_STOP` stops the restore at the first error:
+7. Going back (the normal install): the migrations go forward only. To go back, put the old Compose file back, remove the database volume, restore the dump into the empty database, and start the stack. First pick the dump, before anything changes. The `down -v` below removes the database volume, so the dump must exist before it runs. The command takes the newest dump:
 
 ```
-mv ~/kenweave/docker-compose.yaml.old ~/kenweave/docker-compose.yaml
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml down -v
+DUMP=$(ls -t ~/kenweave-backup-*.sql | head -n 1) && ls -l "$DUMP"
+```
+
+Expected: one line, with the dump of the step 2 and the mode `-rw-------`. When it shows another file, set `DUMP` to the path of the dump of the step 2. When it shows no file, stop: there is no dump to go back to.
+
+Then run the commands below in the same shell, because they use `DUMP`. The first line removes nothing when `DUMP` is empty or names an empty file. If it removes nothing, stop and do not run the next lines. The option `--wait` waits until Postgres answers, and `ON_ERROR_STOP` stops the restore at the first error:
+
+```
+[ -s "$DUMP" ] && mv ~/kenweave/docker-compose.yaml.old ~/kenweave/docker-compose.yaml && docker compose -p kenweave -f ~/kenweave/docker-compose.yaml down -v
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d --wait db
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -v ON_ERROR_STOP=1 -U kenweave -d kenweave < ~/kenweave-backup-<date>.sql
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -v ON_ERROR_STOP=1 -U kenweave -d kenweave < "$DUMP"
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
 ```
 
-The store of the old image finds the migrations already applied, and it answers with the data of the dump.
+The store of the old image finds the migrations already applied, and it answers with the data of the dump. After a restart of the store, an MCP client can keep an old session. If a client shows a session error, restart the client or start a new session in it.
 
 ## Remove an install
 

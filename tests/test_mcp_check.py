@@ -71,3 +71,14 @@ def test_the_check_needs_a_key_line(tmp_path, capsys, base_url):
     assert rc == 1
     out = capsys.readouterr()
     assert "holds no key" in out.err
+
+
+def test_a_key_name_with_a_space_keeps_its_name(tmp_path):
+    # init writes "name  value" lines, and the name of the web app key may hold a
+    # space. The value holds none, so the split is at the last space.
+    keys = tmp_path / "keys.txt"
+    keys.write_text("# a comment\nweb app  value-one\nnetwork-bot  value-two\n")
+    assert mcp_check._read_keys(keys) == [
+        ("web app", "value-one"),
+        ("network-bot", "value-two"),
+    ]

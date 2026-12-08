@@ -548,8 +548,14 @@ def test_the_upgrade_section_names_the_install_compose_file():
                 assert "-f ~/kenweave/docker-compose.yaml" in line
     # The dump and the restore run in the db container of the install, and the
     # download puts the Compose file of the new tag in the place of the old one.
+    # The umask 077 of the dump sets the mode 600 before the file exists.
     assert "pg_dump -U kenweave kenweave" in section
-    assert "chmod 600" in section
+    assert "umask 077" in section
+    # Going back picks the dump before the down -v, and the down -v runs only when
+    # the dump exists: a missing dump must not leave the install without its data.
+    down = next(line for b in blocks for line in b.splitlines() if "down -v" in line)
+    assert down.startswith('[ -s "$DUMP" ] && ')
+    assert '< "$DUMP"' in section
     assert "docker-compose.yaml.old" in section
     assert "docker-compose.install.yml" in section
     assert "kenweave admin" not in section

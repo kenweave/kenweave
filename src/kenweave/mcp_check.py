@@ -39,14 +39,15 @@ logging.getLogger("mcp").setLevel(logging.WARNING)
 
 def _read_keys(path: Path) -> list[tuple[str, str]]:
     """The key lines of keys.txt, without the comment lines. One tuple per line:
-    the name and the value."""
+    the name and the value. The value is the last word of the line: a key value
+    holds no space, and a key name can (for example the web app key "web app")."""
     pairs: list[tuple[str, str]] = []
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        name, _, value = line.partition(" ")
-        value = value.strip()
+        name, _, value = line.rpartition(" ")
+        name = name.strip()
         if name and value:
             pairs.append((name, value))
     return pairs
