@@ -61,7 +61,17 @@ people-store. Its tag in kenweave is v0.1.0-rc1.
    For a release candidate, reject the approval of the publish run: the release
    candidate goes to Docker Hub, not to PyPI.
 
-6. **The check.** On a clean machine, pull the image with the digest, and run the
+6. **The release.** Make a GitHub release of the tag in the kenweave repo:
+
+   ```
+   gh release create v<version> --repo kenweave/kenweave --verify-tag --notes-file <file>
+   ```
+
+   Write the notes to a file before the command. The notes list the changes for a
+   user. Each breaking change comes first, under the heading "Breaking changes".
+   Mark a release candidate as a prerelease with `--prerelease`.
+
+7. **The check.** On a clean machine, pull the image with the digest, and run the
    install of the tag:
 
    ```
