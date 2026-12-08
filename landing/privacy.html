@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kenweave | Privacy</title>
+    <meta name="description" content="What the Kenweave website logs, why, and for how long. The site sets no cookies and loads no tracking scripts.">
+    <link rel="canonical" href="https://kenweave.com/privacy.html">
+    <meta property="og:title" content="Kenweave | Privacy">
+    <meta property="og:description" content="What the Kenweave website logs, why, and for how long. The site sets no cookies and loads no tracking scripts.">
+    <meta property="og:url" content="https://kenweave.com/privacy.html">
+    <!-- partial:head -->
+    <link rel="stylesheet" href="design/tokens.css">
+    <link rel="stylesheet" href="design/components.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="alternate" type="text/markdown" href="privacy.md">
+    <link rel="preload" href="design/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="design/fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+    <script src="design/theme.js"></script>
+    <!-- Link previews (Open Graph): the same on every page. The per-page title,
+         description and URL are in each page, next to its <title>. -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Kenweave">
+    <meta property="og:image" content="https://kenweave.com/og-image.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Kenweave, the scoped people graph">
+    <meta name="twitter:card" content="summary_large_image">
+    <!-- /partial:head -->
+</head>
+<body>
+
+<div class="container">
+    <!-- partial:header -->
+    <header>
+        <a href="index.html" class="logo">
+            <img src="design/horizontal-logo-light.webp" alt="Kenweave" class="logo-img logo-light" width="640" height="226" loading="lazy">
+            <img src="design/horizontal-logo-dark.webp" alt="Kenweave" class="logo-img logo-dark" width="640" height="226" loading="lazy">
+        </a>
+        <div class="nav-links">
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="licensing.html">Open-Core</a>
+            <button type="button" class="theme-toggle" aria-label="Toggle Dark Mode">
+                <!-- Sun Icon -->
+                <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <!-- Moon Icon -->
+                <svg class="moon-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+    <!-- /partial:header -->
+
+    <section class="hero hero-flush-top">
+        <div class="badge">Privacy</div>
+        <h1 class="hero-title hero-title-md">Privacy on this website</h1>
+        <p class="lead">This website sets no cookies and loads no tracking scripts. The server keeps a short access log. This page says what the log holds, why, and for how long.</p>
+    </section>
+
+    <div class="card mb-3">
+        <h2 class="mt-0">Who is responsible</h2>
+        <p class="mb-0">The Kenweave project runs this website and is the controller of the data on this page. Write to <a href="mailto:privacy@kenweave.com">privacy@kenweave.com</a> with each question or request about your data.</p>
+    </div>
+
+    <h2>What the server logs</h2>
+    <p>For each request to this website, the web server writes one line to its access log. The line holds:</p>
+    <ul>
+        <li>Your IP address.</li>
+        <li>The date and the time of the request.</li>
+        <li>The page or the file that you asked for, and the request method.</li>
+        <li>The status code of the answer and the time the answer took.</li>
+        <li>The user agent: the name and the version of your browser or program.</li>
+        <li>The referrer: the page that linked to this website, if your browser sends it.</li>
+    </ul>
+    <p>The reverse proxy in front of the web server also writes an access log with the same kind of data.</p>
+
+    <h2>Why</h2>
+    <p>We use the log to run the website, to find errors and to protect the server from attacks. We also use it to count the visits to each page. The legal basis is our legitimate interest in a website that works, is safe and is useful, GDPR Art. 6(1)(f).</p>
+    <p>To count visitors, a program reads the log and makes a mark for each visitor of the day. The mark is a hash of the day, a secret value, the kind of client and your IP address. The mark stays in memory only. The program never writes it to disk, and it changes each day. The program writes only the counts to its database.</p>
+
+    <h2>How long we keep it</h2>
+    <ul>
+        <li><strong>The access log:</strong> the server starts a new log file each day and keeps the files of the last 7 days. Then it deletes the oldest file. So an IP address stays in the log for about one week.</li>
+        <li><strong>The counts:</strong> the database holds counts only, with no IP address and no visitor mark. The counts per page, per referring website and per bot stay for 12 months. The daily totals stay longer, because they hold no personal data.</li>
+    </ul>
+    <p>We do not give the log to other parties, and we do not use it to make a profile of you.</p>
+
+    <h2>No cookies, no tracking</h2>
+    <ul>
+        <li>The website sets no cookies.</li>
+        <li>The website loads no tracking scripts, no analytics service and no files from other servers. The fonts and the images come from this server.</li>
+        <li>The light and dark theme button saves your choice in the local storage of your browser. The choice stays in your browser and goes to no server.</li>
+    </ul>
+    <p>The link to GitHub goes to another website. GitHub has its own privacy policy.</p>
+
+    <h2>Your rights</h2>
+    <p>Under the GDPR you have the right to:</p>
+    <ul>
+        <li>Get access to the data about you.</li>
+        <li>Correct data that is wrong.</li>
+        <li>Ask us to delete the data about you.</li>
+        <li>Limit how we use your data.</li>
+        <li>Object to the use of your data. The log uses legitimate interest, so you can object at any time.</li>
+    </ul>
+    <p>To use a right, write to <a href="mailto:privacy@kenweave.com">privacy@kenweave.com</a>. To find your lines in the log, we need your IP address and the time of your visit. You also have the right to complain to a data protection authority.</p>
+
+    <!-- partial:footer -->
+    <footer class="site-footer">
+        <div class="footer-left">
+            <a href="index.html" class="logo">
+                <img src="design/stacked-logo-light.webp" alt="Kenweave" class="footer-logo logo-light" width="180" height="144" loading="lazy">
+                <img src="design/stacked-logo-dark.webp" alt="Kenweave" class="footer-logo logo-dark" width="180" height="144" loading="lazy">
+            </a>
+            <span class="footer-copy">Open-core people graph MCP. &copy; 2026 Kenweave.</span>
+        </div>
+        <div class="footer-links">
+            <a href="index.html">Overview</a>
+            <a href="licensing.html">Open-Core &amp; Licensing</a>
+            <a href="privacy.html">Privacy</a>
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+    </footer>
+    <!-- /partial:footer -->
+</div>
+
+</body>
+</html>
