@@ -33,7 +33,12 @@ PARTIALS = ROOT / "partials"
 # The pages that have a Markdown twin (the agent-readable landing plan). The head
 # partial links to the twin: build_partials.py replaces `{{md}}` with the twin of
 # the page it is writing. A page without a twin (styleguide.html) drops the line.
-MD_TWIN = {"index.html": "index.md", "licensing.html": "licensing.md", "privacy.html": "privacy.md"}
+MD_TWIN = {
+    "index.html": "index.md",
+    "licensing.html": "licensing.md",
+    "privacy.html": "privacy.md",
+    "contact.html": "contact.md",
+}
 MD_LINK = '<link rel="alternate" type="text/markdown" href="{{md}}">'
 
 MARKER = re.compile(

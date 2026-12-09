@@ -121,7 +121,7 @@ def check_llms(files: dict[str, str], errors: list[str]) -> None:
         errors.append("landing/llms.txt: the index file is missing")
         return
     text = normalize(llms.read_text(encoding="utf-8"))
-    for name in ("index.md", "licensing.md", "privacy.md"):
+    for name in ("index.md", "licensing.md", "privacy.md", "contact.md"):
         if name not in text:
             errors.append(f"landing/llms.txt: no line for {name}")
 
