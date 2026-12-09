@@ -43,6 +43,7 @@
         <div class="nav-links">
             <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="licensing.html">Open-Core</a>
+            <a href="contact.html">Contact</a>
             <button type="button" class="theme-toggle" aria-label="Toggle Dark Mode">
                 <!-- Sun Icon -->
                 <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -73,6 +74,7 @@
 
     <div class="card mb-3">
         <h2 class="mt-0">Send a message</h2>
+        <p class="form-note">A bug goes into a <a href="https://github.com/kenweave/kenweave/issues" target="_blank" rel="noopener noreferrer">GitHub issue</a>. A security problem goes to the <a href="https://github.com/kenweave/kenweave/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">private report of GitHub</a>.</p>
         <form method="post" action="/contact">
             <div class="field">
                 <label for="name">Name</label>
@@ -81,6 +83,17 @@
             <div class="field">
                 <label for="email">E-mail address</label>
                 <input class="input" type="email" id="email" name="email" maxlength="120" autocomplete="email" required>
+            </div>
+            <div class="field">
+                <label for="topic">Topic</label>
+                <select class="input" id="topic" name="topic" required>
+                    <option value="" disabled selected>Choose a topic</option>
+                    <option value="general">General question</option>
+                    <option value="paid">Paid version: licence or support</option>
+                    <option value="partner">Partnership or press</option>
+                    <option value="feedback">Feedback</option>
+                    <option value="privacy">My data (privacy)</option>
+                </select>
             </div>
             <div class="field">
                 <label for="message">Message</label>

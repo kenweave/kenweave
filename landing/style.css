@@ -33,6 +33,11 @@ header {
 
 .nav-links a:hover { color: var(--text-main); }
 
+/* Content links: the site link color. The nav, the footer and the buttons
+   have their own rules with a higher specificity, so they keep their colors. */
+a { color: var(--link); }
+a:hover { color: var(--link-hover); }
+
 
 /* 
  * ==========================================
