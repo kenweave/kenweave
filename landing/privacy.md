@@ -21,7 +21,7 @@ The reverse proxy in front of the web server also writes an access log with the 
 
 ## The contact form
 
-The [contact form](contact.html) collects your name, your e-mail address and your message. We use them to answer your message. We keep a message for 12 months, and we delete it earlier when you ask. The form works without JavaScript and without cookies. It checks the request with a hidden field and a time check, so a program that fills the form quickly or incorrectly gets no different answer than a person.
+The [contact form](contact.html) collects your name, your e-mail address and your message. We use them to answer your message. The legal basis is the same as for the access log: our legitimate interest, GDPR Art. 6(1)(f). We keep a message for 12 months, and we delete it earlier when you ask. The form works without JavaScript and without cookies. It checks the request with a hidden field and a time check, so a program that fills the form quickly or incorrectly gets no different answer than a person.
 
 ## Why
 

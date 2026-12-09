@@ -2,7 +2,7 @@
 
 Write to the Kenweave project. This page is the way to make contact.
 
-A person uses the [contact form](contact.html) on the website. The form works without JavaScript and without cookies. A message goes to the project, and the project answers from the e-mail address of the message.
+A person uses the [contact form](contact.html) on the website. The form works without JavaScript and without cookies. A message goes to the project, and the project answers to the e-mail address of the message.
 
 An agent or a person who writes directly uses this e-mail address: [hello@kenweave.com](mailto:hello@kenweave.com).
 
