@@ -3,6 +3,9 @@ name: publish
 # Publish the package to PyPI when a version tag is pushed. The upload uses PyPI trusted
 # publishing (OIDC): no API token is stored anywhere. The publish job runs in the
 # environment `pypi`, so a reviewer approves each upload.
+# The workflow also makes a draft release with the files of the tag: install.sh,
+# docker-compose.install.yml, the wheel, the sdist and SHA256SUMS. GitHub counts the
+# downloads of the files of a release. The draft is not public until it is published.
 
 on:
   push:
@@ -52,3 +55,55 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+  release-files:
+    needs: build
+    runs-on: ubuntu-24.04
+    # Only this job gets contents: write. It makes a draft release, and a draft is
+    # not public until it is published.
+    permissions:
+      contents: write
+    env:
+      # The tag name, passed to the shell through env, not through ${{ }} in run.
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - name: Check that the tag has no release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A draft counts as a release. The check runs before the job writes
+          # anything, because gh release create would make a second draft for
+          # the same tag, and GitHub allows two drafts per tag.
+          if gh release view "$TAG"; then
+            echo "A release for the tag $TAG already exists. This job changes nothing." >&2
+            exit 1
+          fi
+      - name: Collect the files and make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(find dist -name '*.whl' | wc -l)" -ne 1 ] || [ "$(find dist -name '*.tar.gz' | wc -l)" -ne 1 ]; then
+            echo "dist must hold exactly one wheel and one sdist." >&2
+            exit 1
+          fi
+          wheel="$(find dist -name '*.whl' -print -quit)"
+          sdist="$(find dist -name '*.tar.gz' -print -quit)"
+          files=(install.sh docker-compose.install.yml "$wheel" "$sdist")
+          # SHA256SUMS holds the bare file names, so that sha256sum -c works in
+          # a folder that holds only the files.
+          : > SHA256SUMS
+          for f in "${files[@]}"; do
+            sum="$(sha256sum "$f" | cut -d ' ' -f 1)"
+            echo "${sum}  ${f##*/}" >> SHA256SUMS
+          done
+          args=(--draft --verify-tag --title "$TAG")
+          if [[ "$TAG" == *-rc* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" "${args[@]}" "${files[@]}" SHA256SUMS
