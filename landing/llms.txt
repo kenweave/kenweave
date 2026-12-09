@@ -5,3 +5,4 @@ The scoped people graph for AI agents. Private by default, one fact once, differ
 - [Overview](https://kenweave.com/index.md): what Kenweave is, how the keys work and what the code has.
 - [Licensing](https://kenweave.com/licensing.md): the free core under Apache-2.0 and the paid version.
 - [Privacy](https://kenweave.com/privacy.md): what the website logs, why and for how long.
+- [Contact](https://kenweave.com/contact.md): how to write to the project, the form and the e-mail addresses.

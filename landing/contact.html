@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Contact | Kenweave</title>
+    <meta name="description" content="Send a message to the Kenweave project. A form without a third party and without cookies, or mail to hello@kenweave.com.">
+    <link rel="canonical" href="https://kenweave.com/contact.html">
+    <meta property="og:title" content="Contact | Kenweave">
+    <meta property="og:description" content="Send a message to the Kenweave project.">
+    <meta property="og:url" content="https://kenweave.com/contact.html">
+    <!-- partial:head -->
+    <link rel="stylesheet" href="design/tokens.css">
+    <link rel="stylesheet" href="design/components.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="alternate" type="text/markdown" href="contact.md">
+    <link rel="preload" href="design/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="design/fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+    <script src="design/theme.js"></script>
+    <!-- Link previews (Open Graph): the same on every page. The per-page title,
+         description and URL are in each page, next to its <title>. -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Kenweave">
+    <meta property="og:image" content="https://kenweave.com/og-image.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Kenweave, the scoped people graph">
+    <meta name="twitter:card" content="summary_large_image">
+    <!-- /partial:head -->
+</head>
+<body>
+
+<div class="container">
+    <!-- partial:header -->
+    <header>
+        <a href="index.html" class="logo">
+            <img src="design/horizontal-logo-light.webp" alt="Kenweave" class="logo-img logo-light" width="640" height="226" loading="lazy">
+            <img src="design/horizontal-logo-dark.webp" alt="Kenweave" class="logo-img logo-dark" width="640" height="226" loading="lazy">
+        </a>
+        <div class="nav-links">
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="licensing.html">Open-Core</a>
+            <button type="button" class="theme-toggle" aria-label="Toggle Dark Mode">
+                <!-- Sun Icon -->
+                <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <!-- Moon Icon -->
+                <svg class="moon-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+    <!-- /partial:header -->
+
+    <section class="hero hero-flush-top">
+        <div class="badge">Contact</div>
+        <h1 class="hero-title hero-title-md">Contact the Kenweave project</h1>
+        <p class="lead">Send a message about the product, the open-core model, the store or your data. You can also write to <a href="mailto:hello@kenweave.com">hello@kenweave.com</a>.</p>
+    </section>
+
+    <div class="card mb-3">
+        <h2 class="mt-0">Send a message</h2>
+        <form method="post" action="/contact">
+            <div class="field">
+                <label for="name">Name</label>
+                <input class="input" type="text" id="name" name="name" maxlength="100" autocomplete="name" required>
+            </div>
+            <div class="field">
+                <label for="email">E-mail address</label>
+                <input class="input" type="email" id="email" name="email" maxlength="120" autocomplete="email" required>
+            </div>
+            <div class="field">
+                <label for="message">Message</label>
+                <textarea class="textarea" id="message" name="message" minlength="10" maxlength="2000" required></textarea>
+            </div>
+            <!-- The honeypot: a field off the screen (the class .hp-field in
+                 style.css), visible to a bot but not to a person. A person
+                 never sees it, so it stays empty. Hidden with CSS, not with
+                 display:none or type="hidden". -->
+            <div class="hp-field" aria-hidden="true">
+                <label for="website">Website</label>
+                <input type="text" id="website" name="website" tabindex="-1" autocomplete="off">
+            </div>
+            <div class="hp-field" aria-hidden="true">
+                <label for="company-url">Company URL</label>
+                <input type="text" id="company-url" name="company_url" tabindex="-1" autocomplete="off">
+            </div>
+            <!-- The signed timing token. nginx fills the value with the SSI
+                 include of /_form_token, which the form service renders at
+                 each render of the page. -->
+            <input type="hidden" name="form_token" value='<!--#include virtual="/_form_token" -->'>
+            <button type="submit" class="btn btn-primary">Send</button>
+        </form>
+    </div>
+
+    <p class="form-note">This form works without JavaScript and without cookies. Your name, your e-mail address and your message go to the project. We use them to answer you. We keep the message for 12 months, and we delete it earlier when you ask. See the <a href="privacy.html">privacy page</a> for the details.</p>
+
+    <!-- partial:footer -->
+    <footer class="site-footer">
+        <div class="footer-left">
+            <a href="index.html" class="logo">
+                <img src="design/stacked-logo-light.webp" alt="Kenweave" class="footer-logo logo-light" width="180" height="144" loading="lazy">
+                <img src="design/stacked-logo-dark.webp" alt="Kenweave" class="footer-logo logo-dark" width="180" height="144" loading="lazy">
+            </a>
+            <span class="footer-copy">Open-core people graph MCP. &copy; 2026 Kenweave.</span>
+        </div>
+        <div class="footer-links">
+            <a href="index.html">Overview</a>
+            <a href="licensing.html">Open-Core &amp; Licensing</a>
+            <a href="contact.html">Contact</a>
+            <a href="privacy.html">Privacy</a>
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+    </footer>
+    <!-- /partial:footer -->
+</div>
+</body>
+</html>

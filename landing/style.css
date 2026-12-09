@@ -167,6 +167,33 @@ p.sample-body { font-size: 1.125rem; color: var(--text-main); }
     color: var(--text-main);
 }
 
+/*
+ * ==========================================
+ * 7a. CONTACT FORM
+ * ==========================================
+ * The honeypot of the contact form: a field a person never sees, so a
+ * person never fills it. A bot that fills every field fills this one, and
+ * the submission is discarded. It is hidden with CSS (off the screen),
+ * not with display:none or type="hidden" (the inline style attribute is
+ * blocked by the site CSP, so the rule lives here).
+ */
+.hp-field {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* The notice under the contact form: the purpose and the retention, in
+   small muted text (the point-of-collection notice of the privacy page). */
+.form-note {
+    font-size: 0.875rem;
+    color: var(--text-muted);
+    margin-bottom: 0;
+}
+
 /* 
  * ==========================================
  * 8. SMALL SCREENS

@@ -19,6 +19,10 @@ For each request to this website, the web server writes one line to its access l
 
 The reverse proxy in front of the web server also writes an access log with the same kind of data.
 
+## The contact form
+
+The [contact form](contact.html) collects your name, your e-mail address and your message. We use them to answer your message. The legal basis is the same as for the access log: our legitimate interest, GDPR Art. 6(1)(f). We keep a message for 12 months, and we delete it earlier when you ask. The form works without JavaScript and without cookies. It checks the request with a hidden field and a time check, so a program that fills the form quickly or incorrectly gets no different answer than a person.
+
 ## Why
 
 We use the log to run the website, to find errors and to protect the server from attacks. We also use it to count the visits to each page. The legal basis is our legitimate interest in a website that works, is safe and is useful, GDPR Art. 6(1)(f).
