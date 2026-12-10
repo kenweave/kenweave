@@ -9,8 +9,11 @@
   {% if next %}<a href="/people/{{ next.id }}" rel="next" dir="auto">{{ next.name or next.description }} →</a>{% endif %}
 </p>{% endif %}
 <h1 dir="auto">{{ p.name or '(no name)' }}</h1>
+{% if p.given_name or p.middle_name or p.family_name %}<p dir="auto" class="muted small">
+  {% for part in (p.given_name, p.middle_name, p.family_name) if part %}{{ part }}{{ ' ' if not loop.last }}{% endfor %}
+</p>{% endif %}
 {% if p.description %}<p class="muted" dir="auto">{{ p.description }}</p>{% endif %}
-{% if scope.can_write %}<p><a href="/people/{{ p.id }}/edit">Edit this person</a> · <a href="/merge?keep={{ p.id }}">Merge this person with…</a></p>{% endif %}
+{% if scope.can_write or not p.forgotten %}<p>{% if scope.can_write %}<a href="/people/{{ p.id }}/edit">Edit this person</a> · <a href="/merge?keep={{ p.id }}">Merge this person with…</a>{% if not p.forgotten %} · {% endif %}{% endif %}{% if not p.forgotten %}<a href="/people/{{ p.id }}/vcard">Export vCard</a>{% endif %}</p>{% endif %}
 {% if scope.role == 'admin' and admin_writes %}{# The rights of a person, GDPR plan part 7. The default (decision 2) stands first. #}
 {% if default_rights == 'forget' and not p.forgotten %}
 <p><a href="/people/{{ p.id }}/forget">Forget this person…</a> ·
@@ -106,12 +109,30 @@
   <div class="row">
     <input class="input" name="text" required placeholder="Text of the note">
     <label>Date <input class="input" type="date" name="date"></label>
+    <label>Due <input class="input" type="date" name="due"></label>
     <select class="select" name="audience" aria-label="Audience of the note"><option value="">Default</option>
       {% for l in all_labels %}<option value="{{ l.name }}">{{ l.name }}</option>{% endfor %}</select>
   </div>
   <button class="btn btn-primary">Add the note</button>
 </form>
 {% endif %}
+</section>
+{% endif %}
+
+{% if data.follow_ups is defined %}
+<section class="card">
+<h2>Follow-ups</h2>
+<table class="table table-compact">
+  {% for n in data.follow_ups %}
+  <tr><td class="muted small nowrap">Due {{ n.due }}</td>
+      <td dir="auto">{{ n.text }}
+        {% if n.source %}<div class="muted small">from {% if n.source.type == 'person' %}<a href="/people/{{ n.source.id }}" dir="auto">{{ n.source.name or n.source.description }}</a>{% else %}{{ n.source.name or n.source.description }}{% endif %}</div>{% endif %}
+      </td>
+      <td>{% if scope.can_write %}<form method="post" action="/notes/{{ n.id }}/done" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/people/{{ p.id }}">
+        <button class="btn btn-secondary">Done</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No open follow-ups.</td></tr>{% endfor %}
+</table>
 </section>
 {% endif %}
 

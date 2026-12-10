@@ -7,7 +7,9 @@ from the kenweave repo. A failed run must not leave an empty install folder.
 
 The Docker and curl checks of the script run against stubs on the PATH, so the
 tests hold no daemon and no network: the stub curl logs the URL it was asked for
-and fails, and the failure must not leave the install folder.
+and fails for every URL by default, and a test can let the URLs of the release
+or the raw URL succeed. The failure of a download must not leave the install
+folder.
 """
 
 import os
@@ -51,6 +53,7 @@ def _stub_dir(
     log: Path | None = None,
     containers: str = "",
     volumes: str = "",
+    curl_ok: str = "",
 ) -> Path:
     """A bin folder with a stub docker (it answers the checks) and a stub curl
     (it logs the URL and fails, so no network and no download). With stack, the
@@ -62,7 +65,11 @@ def _stub_dir(
     the arguments of a call. With containers or volumes, the stub docker
     answers the checks of the Compose project kenweave (the docker ps and the
     docker volume ls by the label) with that value, as a second install finds
-    an existing container or volume of the project."""
+    an existing container or volume of the project. With curl_ok, the stub curl
+    succeeds for the named URLs (a space-separated list of "release" and/or
+    "raw"): it writes the file of the -o option and exits 0 for them, as the
+    release or the raw URL of the tag gives the Compose file. Without it, the
+    stub curl fails for every URL, as before."""
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     docker = bin_dir / "docker"
@@ -93,13 +100,39 @@ def _stub_dir(
         sleep.write_text("#!/usr/bin/env bash\nexit 0\n")
         sleep.chmod(0o755)
     curl = bin_dir / "curl"
-    curl.write_text(
-        "#!/usr/bin/env bash\n"
-        'for a in "$@"; do\n'
-        '  case "$a" in http*) echo "$a" >> "' + str(curl_log) + '" ;; esac\n'
-        "done\n"
-        "exit 1\n"
-    )
+    curl_lines = [
+        "#!/usr/bin/env bash\n",
+        'out=""; prev=""\n',
+        'for a in "$@"; do\n',
+        '  case "$a" in http*) echo "$a" >> "' + str(curl_log) + '" ;; esac\n',
+        '  if [ "$prev" = "-o" ]; then out="$a"; fi\n',
+        '  prev="$a"\n',
+        "done\n",
+    ]
+    if "release" in curl_ok:
+        curl_lines += [
+            'for a in "$@"; do\n',
+            '  case "$a" in\n',
+            "    https://github.com/kenweave/kenweave/releases/download/*)\n",
+            '      echo "compose" > "$out"\n',
+            "      exit 0\n",
+            "      ;;\n",
+            "  esac\n",
+            "done\n",
+        ]
+    if "raw" in curl_ok:
+        curl_lines += [
+            'for a in "$@"; do\n',
+            '  case "$a" in\n',
+            "    https://raw.githubusercontent.com/*)\n",
+            '      echo "compose" > "$out"\n',
+            "      exit 0\n",
+            "      ;;\n",
+            "  esac\n",
+            "done\n",
+        ]
+    curl_lines.append("exit 1\n")
+    curl.write_text("".join(curl_lines))
     curl.chmod(0o755)
     return bin_dir
 
@@ -114,6 +147,7 @@ def _run(
     log: Path | None = None,
     containers: str = "",
     volumes: str = "",
+    curl_ok: str = "",
 ):
     full_env = os.environ.copy()
     full_env.pop("KENWEAVE_TAG", None)
@@ -128,6 +162,7 @@ def _run(
         log=log,
         containers=containers,
         volumes=volumes,
+        curl_ok=curl_ok,
     )
     full_env["PATH"] = str(bin_dir) + os.pathsep + full_env["PATH"]
     if env:
@@ -179,18 +214,64 @@ def test_the_script_holds_exactly_one_release_tag_line():
 
 
 def test_the_release_script_downloads_the_compose_file_of_its_tag(tmp_path):
+    # Both downloads fail (the stub curl fails for every URL). The script tries
+    # the release URL first, then the raw URL of the same tag, and it stops with
+    # the same error as before. A count must never stop an install, but a
+    # release that has no file and a raw URL that fails is a real failure.
     script = _release_script(tmp_path, "v0.0.0-fixture")
     out = tmp_path / "out"
     result = _run(script, ["--yes", "--dir", str(out)], tmp_path)
     assert result.returncode != 0
     assert "the download of the Compose file from the tag v0.0.0-fixture failed" in result.stderr
-    # The script asks for the Compose file of its own release, from the kenweave repo.
+    # The script asks for the Compose file of its own release, from the release of
+    # the tag first, and from the raw URL of the tag when the release has no file.
     log = (tmp_path / "curl.log").read_text().splitlines()
     assert log == [
-        "https://raw.githubusercontent.com/kenweave/kenweave/v0.0.0-fixture/docker-compose.install.yml"
+        "https://github.com/kenweave/kenweave/releases/download/v0.0.0-fixture/docker-compose.install.yml",
+        "https://raw.githubusercontent.com/kenweave/kenweave/v0.0.0-fixture/docker-compose.install.yml",
     ]
     # A failed run leaves no folder.
     assert not out.exists()
+
+
+def test_the_release_script_downloads_the_compose_file_from_the_release_first(tmp_path):
+    # The download takes the file from the release of the tag, so GitHub counts
+    # the download. When the release download works, the script makes no raw
+    # call: the run passes the download and the checks, and it stops at the wait
+    # of /health (the stub curl answers no health).
+    script = _release_script(tmp_path, "v0.0.0-fixture")
+    out = tmp_path / "out"
+    result = _run(script, ["--yes", "--dir", str(out)], tmp_path, stack=True, curl_ok="release")
+    assert result.returncode != 0
+    assert "the download of the Compose file" not in result.stderr
+    log = (tmp_path / "curl.log").read_text().splitlines()
+    assert log[0] == (
+        "https://github.com/kenweave/kenweave/releases/download/v0.0.0-fixture/"
+        "docker-compose.install.yml"
+    )
+    assert all("raw.githubusercontent.com" not in line for line in log)
+    # The stub curl wrote the Compose file into the install folder.
+    assert (out / "docker-compose.yaml").is_file()
+
+
+def test_the_release_script_falls_back_to_the_raw_url_when_the_release_has_no_file(tmp_path):
+    # A release without files (up to v0.1.0): the release URL fails, and the
+    # script takes the Compose file from the raw URL of the same tag. It prints
+    # one line about it, and the run goes on to the wait of /health, where the
+    # stub curl answers no health.
+    script = _release_script(tmp_path, "v0.0.0-fixture")
+    out = tmp_path / "out"
+    result = _run(script, ["--yes", "--dir", str(out)], tmp_path, stack=True, curl_ok="raw")
+    assert result.returncode != 0
+    assert "The release of the tag v0.0.0-fixture has no file" in result.stdout
+    assert "the download of the Compose file" not in result.stderr
+    log = (tmp_path / "curl.log").read_text().splitlines()
+    assert log[:2] == [
+        "https://github.com/kenweave/kenweave/releases/download/v0.0.0-fixture/docker-compose.install.yml",
+        "https://raw.githubusercontent.com/kenweave/kenweave/v0.0.0-fixture/docker-compose.install.yml",
+    ]
+    # The stub curl wrote the Compose file into the install folder.
+    assert (out / "docker-compose.yaml").is_file()
 
 
 def test_the_environment_tag_overrides_the_release_tag(tmp_path):
@@ -202,7 +283,8 @@ def test_the_environment_tag_overrides_the_release_tag(tmp_path):
     assert result.returncode != 0
     log = (tmp_path / "curl.log").read_text().splitlines()
     assert log == [
-        "https://raw.githubusercontent.com/kenweave/kenweave/v9.9.9-fixture/docker-compose.install.yml"
+        "https://github.com/kenweave/kenweave/releases/download/v9.9.9-fixture/docker-compose.install.yml",
+        "https://raw.githubusercontent.com/kenweave/kenweave/v9.9.9-fixture/docker-compose.install.yml",
     ]
     assert not out.exists()
 
@@ -562,3 +644,34 @@ def test_the_upgrade_section_names_the_install_compose_file():
     # A password in a URL, also in the form of the mask that the file tooling of the
     # build machine can leave in its place (the mask matches the character classes).
     assert re.search(r"postgres(ql)?://[^/@\s]+:[^@\s]+@", section) is None
+
+
+def test_each_compose_run_of_the_guide_reads_no_stdin():
+    # docker compose run and exec keep the standard input open, also with -T. In a
+    # script (a here document over ssh) they read the rest of the script, and the
+    # commands after them do not run. So each run, and each exec that takes no
+    # input, ends with </dev/null. The restore reads the dump on its stdin.
+    guide = (ROOT / "docs" / "install.md").read_text()
+    blocks = re.findall(r"```\n(.*?)```", guide, flags=re.DOTALL)
+    lines = [
+        line
+        for block in blocks
+        for line in block.splitlines()
+        if re.search(r"docker compose .* (run|exec) ", line)
+    ]
+    assert lines
+    for line in lines:
+        assert "</dev/null" in line or '< "$DUMP"' in line, line
+
+
+def test_the_upgrade_writes_the_networks_block_of_install_sh():
+    # A --no-db install fixes the subnet of its network with a networks block at the
+    # end of the Compose file. The download of the upgrade replaces the file, so the
+    # guide writes the block again. It must be the block that install.sh writes.
+    script = (ROOT / "install.sh").read_text()
+    guide = (ROOT / "docs" / "install.md").read_text()
+    block = re.search(r"printf '(\\nnetworks:[^']*)' \"\$SUBNET\"", script)
+    assert block, "install.sh writes no networks block"
+    start = guide.index("## Upgrade an install")
+    section = guide[start : guide.index("## Remove an install")]
+    assert f"printf '{block.group(1)}' \"$SUBNET\"" in section

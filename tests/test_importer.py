@@ -108,6 +108,27 @@ def test_add_fills_an_empty_birthday(conn, scope_of, ids):
     assert props["birthday_no_year"] == "--03-04"
 
 
+def test_the_import_fills_the_parts_from_the_n_line(conn, scope_of, ids):
+    family_bot = scope_of("family-bot")
+    # The name stays from FN, and the parts come from the N line.
+    c = card("FN:Jan Vos\nN:Vos;Jan;Fokke;;\n")
+    report = importer.apply(conn, family_bot, [c], {0: Decision(CREATE, use_address=False)})
+    pid = report[0]["person_id"]
+    p = service.get_person(conn, family_bot, pid)["person"]
+    assert p["name"] == "Jan Vos"
+    assert (p["given_name"], p["middle_name"], p["family_name"]) == ("Jan", "Fokke", "Vos")
+    # Add to keeps the stored parts. It fills the empty ones only.
+    other = card("FN:Jan Vos\nN:Vos;Jan;Alone;;\n")
+    importer.apply(conn, family_bot, [other], {0: Decision(ADD, pid, use_address=False)})
+    p = service.get_person(conn, family_bot, pid)["person"]
+    assert (p["given_name"], p["middle_name"], p["family_name"]) == ("Jan", "Fokke", "Vos")
+    # A stored person without parts gets them from the N, as add to fills the empty fields.
+    add_jan = card("FN:Jan Vos\nN:Vos;Jan;Fokke;;\n")
+    importer.apply(conn, family_bot, [add_jan], {0: Decision(ADD, ids["jan"], use_address=False)})
+    p = service.get_person(conn, family_bot, ids["jan"])["person"]
+    assert (p["given_name"], p["middle_name"], p["family_name"]) == ("Jan", "Fokke", "Vos")
+
+
 def test_second_import_finds_the_same_uid(conn, scope_of):
     family_bot = scope_of("family-bot")
     parsed = cards("android.vcf")

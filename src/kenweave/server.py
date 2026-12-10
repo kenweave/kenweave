@@ -32,7 +32,7 @@ server_logger = logging.getLogger("kenweave")
 
 KEY_HEADER = b"x-kenweave-key"
 # The header of the old release. The store reads it for one release, with a warning
-# in the log (docs/plans/open-source-release-plan.md, part 4).
+# in the log (docs/plans/done/open-source-release-plan.md, part 4).
 OLD_KEY_HEADER = b"x-people-key"
 
 # The scope of the call that runs now. The middleware (HTTP) or the start code (stdio) sets it.
@@ -117,7 +117,13 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
             return _error("internal_error", "The store could not finish this call.")
 
     def _write(
-        fn: Callable[..., dict], args: tuple, person_ids: list[str], req, proof, tool_name: str
+        fn: Callable[..., dict],
+        args: tuple,
+        person_ids: list[str],
+        req,
+        proof,
+        tool_name: str,
+        resolve_person_ids: Callable[[psycopg.Connection, KeyScope], list[str]] | None = None,
     ) -> Callable:
         """A write with the erasure check in front and the check of the requester
         (part 7 of the GDPR plan, part 3 of the key-kind plan).
@@ -127,13 +133,20 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
         The check sets the requester of the call in the transaction, so the audit
         row of the call gets the columns in the same write, and a failed call rolls
         the used nonce back.
+
+        The resolver gives extra person IDs to the erasure check, with the connection
+        (the follow-up plan, section 9). For `add_note`, it reads the people of the
+        `closes` note, so the check covers them in all calls with `closes`.
         """
         # The raw arguments of the wire, as the caller of the tool gave them. The
         # proof check signs over the same text the plugin of the bot signs over.
         raw = requester_mod.raw_arguments.get() or {}
 
         def work(conn, scope):
-            service.refuse_open_erasure(conn, scope, person_ids)
+            ids = list(person_ids)
+            if resolve_person_ids is not None:
+                ids.extend(resolve_person_ids(conn, scope))
+            service.refuse_open_erasure(conn, scope, ids)
             info = requester_mod.check(conn, scope, tool_name, raw, req, proof)
             if info is None:
                 return fn(conn, scope, *args)
@@ -356,7 +369,11 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
             "and holds the label of the note. For a note that not every key should read, "
             'give the \'audience\', for example an entry code: {"audience": "pickup"}. '
             "Use this tool to add a new person, with a short note. A new person can have "
-            "no name, only a description."
+            "no name, only a description. A note with a 'due' is a follow-up: the 'due' "
+            "is the date the user will do the thing. A follow-up needs a person or a "
+            "project in 'linked_ids'. A 'closes' with the ID of an open follow-up closes "
+            "it. The new note keeps the label and the links of the follow-up. A 'due' "
+            "opens a new follow-up."
         )
     )
     async def add_note(
@@ -373,6 +390,14 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
             s.SourceIn | None,
             Field(description="The source of the note: where the text came from."),
         ] = None,
+        due: Annotated[
+            dt.date | None,
+            Field(description="The due date, YYYY-MM-DD. With it, the note is a follow-up."),
+        ] = None,
+        closes: Annotated[
+            str | None,
+            Field(description="The ID of an open follow-up the note closes."),
+        ] = None,
         requester: Annotated[
             str | None, Field(description="Set by the gateway. Do not set it.")
         ] = None,
@@ -381,6 +406,24 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
         ] = None,
     ) -> Annotated[CallToolResult, s.AddNoteOut]:
         people = [p.model_dump() for p in new_people or []]
+
+        def _closes_people(conn, scope):
+            # The erasure check sees the people of the follow-up, in all calls with
+            # 'closes' (the follow-up plan, section 9). A note the key cannot see gives
+            # no people: the service gives not_found for the ID, and the people of a
+            # hidden note must not reach the erasure check (the leak rule).
+            if closes is None or not service._is_uuid(closes):
+                return []
+            if closes not in service._visible_entities(conn, scope, [closes]):
+                return []
+            rows = conn.execute(
+                "SELECT nl.entity_id FROM note_links nl"
+                " JOIN entities e ON e.id = nl.entity_id"
+                " WHERE nl.note_id = %s AND e.type = 'person'",
+                (closes,),
+            ).fetchall()
+            return [str(r["entity_id"]) for r in rows]
+
         return await run(
             _write(
                 service.add_note,
@@ -392,11 +435,14 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
                     people,
                     audience,
                     source.model_dump() if source else None,
+                    due,
+                    closes,
                 ),
                 [i for i in (source_id, *(linked_ids or [])) if i],
                 requester,
                 requester_proof,
                 "add_note",
+                _closes_people,
             )
         )
 
@@ -634,19 +680,22 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
 
     @server.tool(
         description=(
-            "Add or change a person: name, description, gender, birthday, died, nicknames, "
-            "aliases, channels, profile links and the networking fields. A call without "
-            "person_id makes a new person. A field that the call leaves out stays. To empty "
-            "a field, put its name in 'clear'. The add and remove lists change one item, so "
-            "do not send the full list. The networking fields are the lists 'interests', "
-            "'skills', 'likes', 'dislikes', 'enrichment' and 'location'. A list replaces the "
-            "stored list. An empty list clears it. Use 'clear' on 'enrichment' only to "
-            "remove a wrong result."
+            "Add or change a person: name and the name parts, description, gender, birthday, "
+            "died, nicknames, aliases, channels, profile links and the networking fields. A "
+            "call without person_id makes a new person. A field that the call leaves out "
+            "stays. To empty a field, put its name in 'clear'. The add and remove lists "
+            "change one item, so do not send the full list. The networking fields are the "
+            "lists 'interests', 'skills', 'likes', 'dislikes', 'enrichment' and 'location'. "
+            "A list replaces the stored list. An empty list clears it. Use 'clear' on "
+            "'enrichment' only to remove a wrong result."
         ),
     )
     async def set_person(
         person_id: s.Uuid | None = None,
         name: str | None = None,
+        given_name: Annotated[str | None, Field(description="The first name, if known.")] = None,
+        middle_name: Annotated[str | None, Field(description="The middle name, if known.")] = None,
+        family_name: Annotated[str | None, Field(description="The family name, if known.")] = None,
         description: Annotated[
             str | None,
             Field(description="Use it if the name is not known, for example 'Dana's trainer'."),
@@ -716,6 +765,9 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
                 (
                     person_id,
                     name,
+                    given_name,
+                    middle_name,
+                    family_name,
                     description,
                     gender,
                     birthday,
@@ -827,12 +879,16 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
 
     @server.tool(
         description=(
-            "List the items that are due by the policy of a label (GDPR): the notices "
-            "that are due or overdue, the reviews that are due, the proposed values and "
-            "the open erasure requests. Each item has the name of the person, the kind, "
-            "the date and the label. Call it when the user asks what is due. A person "
-            "the key cannot see is not in the list and not in the count. Show the name, "
-            "never an ID."
+            "List the items that are due. The kinds: the policy kinds of a label "
+            "(GDPR): the notices that are due or overdue, the reviews that are due, the "
+            "proposed values and the open erasure requests; and the follow-ups: an open "
+            "follow-up with the due date today or in the coming 7 days "
+            "(`follow_up_due`), and an open follow-up after its due date "
+            "(`follow_up_overdue`). A follow-up is listed also for a person without a "
+            "policy. Each item has the name, the kind, the date and the label. A "
+            "follow-up item has the 'note' with the ID for 'closes'. The list gives the "
+            "oldest date first. A person or a note the key cannot see is not in the list "
+            "and not in the count. Show the name, never an ID."
         ),
     )
     async def review_due(

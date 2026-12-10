@@ -9,7 +9,8 @@
   </select>
   <button class="btn btn-primary narrow">Search</button>
 </form>
-{% if scope.can_write %}<p><a href="/people/new">Add a person</a></p>{% endif %}
+{% if scope.can_write %}<p><a href="/people/new">Add a person</a> · <a href="/import">Import vCard</a></p>{% endif %}
+<p><a href="/vcard">Export people to vCard</a></p>
 <p class="muted small">{{ total }} {{ 'person' if total == 1 else 'people' }}</p>
 <table class="table table-compact people-list">
   {% for p in people %}

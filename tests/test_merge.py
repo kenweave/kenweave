@@ -145,6 +145,30 @@ def test_descriptions_that_differ_are_a_conflict(conn, scope_of):
     assert fields(conn, a)["properties"]["description"] == "two"
 
 
+def test_the_name_parts_are_fields_that_can_disagree(conn, scope_of):
+    family_bot = scope_of("family-bot")
+    # A part that both records have, with different values, is a conflict, as the gender.
+    keep = person(conn, family_bot, name="Ada Merge", middle_name="Ada")
+    gone = person(conn, family_bot, name="Ada Merge", middle_name="Ida")
+    out = merge(conn, family_bot, keep, gone)
+    assert out["status"] == "conflict"
+    assert {c["field"]: (c["keep"], c["merge"]) for c in out["conflicts"]} == {
+        "middle_name": ("Ada", "Ida"),
+    }
+    # The resolve picks a side, and the chosen value goes to the remaining person.
+    out = merge(conn, family_bot, keep, gone, resolve={"middle_name": "merge"})
+    assert out["status"] == "merged"
+    assert fields(conn, keep)["middle_name"] == "Ida"
+    got = service.get_person(conn, family_bot, keep)["person"]
+    assert got["middle_name"] == "Ida"
+    # A part that only one record has goes to the remaining person, without a conflict.
+    keep = person(conn, family_bot, name="Bela Merge")
+    gone = person(conn, family_bot, name="Bela Merge", given_name="Bela")
+    out = merge(conn, family_bot, keep, gone)
+    assert out["status"] == "merged"
+    assert fields(conn, keep)["given_name"] == "Bela"
+
+
 def test_vcard_uid_of_the_staying_record_wins_and_never_conflicts(conn, scope_of):
     family_bot = scope_of("family-bot")
     a = person(conn, family_bot, name="Uid", vcard_uid="uid-a")

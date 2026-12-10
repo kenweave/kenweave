@@ -95,6 +95,9 @@ def load(conn: psycopg.Connection) -> dict[str, str]:
         ids[short] = _entity(
             conn, "person", name, gender, birthday, {"description": desc} if desc else {}
         )
+    # One person has a middle name, as the example of the name parts (the plan, part B).
+    # The name stays "Daan Vos"; the middle name is an extra of the name.
+    conn.execute("UPDATE entities SET middle_name = %s WHERE id = %s", ("Fokke", ids["daan"]))
     ids["daycare"] = _entity(conn, "place", "Zonnebloem Daycare", props={"category": "daycare"})
     ids["kindergarten"] = _entity(conn, "place", "De Regenboog", props={"category": "kindergarten"})
     ids["gym"] = _entity(conn, "place", "Fit Gym", props={"category": "gym"})

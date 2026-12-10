@@ -2,6 +2,13 @@
 {% block title %}Projects{% endblock %}
 {% block content %}
 <h1>Projects</h1>
+<form method="get" action="/projects" class="row">
+  <select name="label" class="select narrow">
+    <option value="">All labels</option>
+    {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
+  </select>
+  <button class="btn btn-primary narrow">Filter</button>
+</form>
 {% if scope.can_write %}<p><a href="/projects/new">Add a project</a></p>{% endif %}
 <table class="table table-compact">
   {% for p in projects %}

@@ -114,7 +114,7 @@ def search_notes(
     base = (
         # SQL: only constants of the code go into this string.
         f"WITH {VISIBLE_CTE}, {QUERY_CTE}"  # noqa: S608
-        " SELECT n.entity_id, n.date, n.text, n.source_id, @SCORE@ AS score"
+        " SELECT n.entity_id, n.date, n.text, n.source_id, n.due_on, @SCORE@ AS score"
         " FROM notes n JOIN vis ON vis.id = n.entity_id JOIN entities ne ON ne.id = n.entity_id, q"
         " WHERE (%(about)s::uuid IS NULL OR EXISTS (SELECT 1 FROM note_links nl"
         "        WHERE nl.note_id = n.entity_id AND nl.entity_id = %(about)s::uuid))"

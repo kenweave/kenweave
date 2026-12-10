@@ -2,7 +2,7 @@
 {% block title %}Review{% endblock %}
 {% block content %}
 <h1>Contact review</h1>
-<p class="muted">The items that are due by the policy of a label, grouped by kind, newest first.
+<p class="muted">The items that are due, grouped by kind, oldest date first.
 The list has no person the key cannot see.</p>
 {% if not groups %}
 <p>Nothing is due.</p>
@@ -10,12 +10,16 @@ The list has no person the key cannot see.</p>
 {% for kind, group in groups %}
 <h2>{{ kind }} ({{ group|length }})</h2>
 <table class="table table-compact">
-  <tr><th>Person</th><th>Date</th><th>Label</th></tr>
+  <tr><th>Person</th><th>Date</th><th>Label</th><th>Note</th></tr>
   {% for item in group %}
   <tr>
-    <td><a href="/review/{{ item.id }}" dir="auto">{{ item.name }}</a></td>
+    {# A follow-up item links to the page of the entity that gives the name, where
+    the Done button sits (the follow-up plan). The other kinds link to the review
+    page of the person, as before. #}
+    <td>{% if item.type %}<a href="/{{ 'projects' if item.type == 'project' else 'people' }}/{{ item.id }}" dir="auto">{{ item.name }}</a>{% else %}<a href="/review/{{ item.id }}" dir="auto">{{ item.name }}</a>{% endif %}</td>
     <td>{{ item.date }}</td>
     <td>{{ item.label or '' }}</td>
+    <td dir="auto">{% if item.note %}{{ item.note.text }}{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

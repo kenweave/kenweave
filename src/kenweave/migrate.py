@@ -66,6 +66,10 @@ def migrate(conn: psycopg.Connection, directory: Path | None = None) -> list[str
             for row in cur.execute("SELECT version, checksum FROM schema_migrations")
         }
         cur.close()
+        # End the transaction of the SELECT. Then each "with conn.transaction()" below is
+        # its own transaction, and it commits at its end. Inside an open transaction it is
+        # only a savepoint, and nothing is committed before the unlock below.
+        conn.commit()
         for path in files:
             sql = path.read_text()
             checksum = hashlib.sha256(sql.encode()).hexdigest()
@@ -83,6 +87,11 @@ def migrate(conn: psycopg.Connection, directory: Path | None = None) -> list[str
                 )
             applied_now.append(path.stem)
     finally:
+        # Why the rollback comes first: a second server waits for this lock, and it must
+        # see only committed migrations when it gets the lock. On success nothing is open
+        # here. After an error the transaction is aborted, and the unlock fails in an
+        # aborted transaction and hides the real error.
+        conn.rollback()
         conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_ID,))
         conn.commit()
     return applied_now

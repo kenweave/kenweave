@@ -6,6 +6,7 @@
 {% if place.address %}
 <p dir="auto">{{ place.address.street }}{% if place.address.unit %} (unit {{ place.address.unit }}){% endif %}<br>{{ place.address.postal_code }} {{ place.address.city }}<br>{{ place.address.country_name or place.address.country }}</p>
 {% endif %}
+<dl class="dl"><dt>Labels</dt><dd>{% for l in labels %}{{ l.name }}{{ ', ' if not loop.last }}{% else %}-{% endfor %}</dd></dl>
 {% if scope.can_write %}<p><a href="/households/{{ place.id }}/edit">Edit this place</a>
 <details class="inline"><summary class="quiet">Delete this place…</summary>
 <form method="post" action="/households/{{ place.id }}/delete" class="inline">

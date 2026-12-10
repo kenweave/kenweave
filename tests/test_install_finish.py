@@ -108,6 +108,10 @@ def _fake_bin(bin_dir: Path, log: Path) -> None:
         "fi\n"
         'if [ "${1:-}" = "network" ]; then echo "172.18.0.0/16"; exit 0; fi\n'
         f'printf "%s\\n" "$*" >> {log}\n'
+        # With FAKE_STDIN_LOG set, a run call reads its stdin, as the real one does.
+        'if [ -n "${FAKE_STDIN_LOG:-}" ]; then\n'
+        '  case " $* " in *" run "*) cat >> "$FAKE_STDIN_LOG" ;; esac\n'
+        "fi\n"
         "exit 0\n",
         encoding="utf-8",
     )
@@ -127,7 +131,9 @@ def _fake_bin(bin_dir: Path, log: Path) -> None:
     curl.chmod(0o755)
 
 
-def _run_fake(args: list[str], tmp: Path) -> tuple[subprocess.CompletedProcess, Path]:
+def _run_fake(
+    args: list[str], tmp: Path, stdin_text: str | None = None, extra_env: dict | None = None
+) -> tuple[subprocess.CompletedProcess, Path]:
     # The script with the fake docker and curl on the PATH, and a free port for
     # the port check of a new run (the fixed ports may be in use on the machine).
     # The fakes sit in a sibling folder: the install folder must stay empty, and
@@ -139,12 +145,14 @@ def _run_fake(args: list[str], tmp: Path) -> tuple[subprocess.CompletedProcess, 
     env = os.environ.copy()
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     env["KENWEAVE_TEST_PORTS"] = str(_free_port())
+    env.update(extra_env or {})
     return (
         subprocess.run(  # noqa: S603 (the script of this repo, bash from the PATH)
             ["bash", str(INSTALL), *args],  # noqa: S607 (bash from the PATH)
             capture_output=True,
             text=True,
             env=env,
+            input=stdin_text,
         ),
         log,
     )
@@ -275,3 +283,20 @@ def test_no_db_an_owner_name_with_a_dollar_fails_in_the_first_run(tmp_path):
     assert result.returncode != 0
     assert "the value of --owner-name" in result.stderr
     assert not (tmp_path / ".env").exists()
+
+
+def test_the_runs_read_no_stdin_of_a_calling_script(tmp_path):
+    # A script that runs install.sh (a here document over ssh) shares its stdin.
+    # docker compose run reads stdin, so without a terminal the runs get /dev/null:
+    # the rest of the calling script must stay unread.
+    stdin_log = tmp_path.parent / (tmp_path.name + "-stdin.log")
+    stdin_log.write_text("", encoding="utf-8")
+    result, log = _run_fake(
+        ["--no-db", "--yes", "--dir", str(tmp_path)],
+        tmp_path,
+        stdin_text="echo the rest of the calling script\n",
+        extra_env={"FAKE_STDIN_LOG": str(stdin_log)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "kenweave init --phase 1" in log.read_text(encoding="utf-8")
+    assert stdin_log.read_text(encoding="utf-8") == ""

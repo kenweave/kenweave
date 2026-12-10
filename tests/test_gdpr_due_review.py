@@ -79,8 +79,9 @@ def test_a_person_without_a_policy_gives_no_review_or_notice_item(conn, ids, sco
     assert not due_of(items, "notice_due")
     assert not due_of(items, "notice_overdue")
     # The proposed items show for a person without a policy (the plan does not tie the
-    # proposed value to a policy).
-    assert [i["name"] for i in due_of(items, "proposed")] == ["Jan Vos", "Dana Haddad"]
+    # proposed value to a policy). The list gives the oldest date first (the follow-up
+    # plan, section 14): Dana's value is older than Jan's.
+    assert [i["name"] for i in due_of(items, "proposed")] == ["Dana Haddad", "Jan Vos"]
 
 
 def test_notice_due_fires_in_the_coming_seven_days(conn, ids, scope_of):

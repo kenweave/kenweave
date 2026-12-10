@@ -2,6 +2,7 @@
 {% block title %}{{ v.name or 'New project' }}{% endblock %}
 {% block content %}
 <h1 dir="auto">{{ v.name or 'New project' }}</h1>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 <form method="post" class="card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label for="name">Name</label>
@@ -25,6 +26,14 @@
     <p class="muted small">Save the project to get more empty rows.</p>
   </fieldset>
   {% endif %}
+  <fieldset class="fieldset"><legend>Labels</legend>
+    {% for l in all_labels %}
+    <label class="check"><input type="checkbox" name="labels" value="{{ l.id }}" {{ 'checked' if l.id in v.labels }}> {{ l.name }}</label>
+    {% endfor %}
+    {% if v.id %}<p class="muted small">The project needs at least one label.</p>
+    {% else %}{% set d = all_labels|selectattr('id', 'equalto', scope.default_label_id)|first %}
+    <p class="muted small">The project gets the labels that you choose. If you choose none, the project gets the default label{% if d %} ({{ d.name }}){% endif %}.</p>{% endif %}
+  </fieldset>
   <button class="btn btn-primary">{{ 'Save' if v.id else 'Create the project' }}</button>
 </form>
 {% endblock %}

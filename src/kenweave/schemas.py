@@ -72,6 +72,10 @@ class Alias(BaseModel):
 class PersonFull(BaseModel):
     id: str
     name: str | None
+    # The name parts follow the name: present for every key that sees the person.
+    given_name: str | None = None
+    middle_name: str | None = None
+    family_name: str | None = None
     description: str | None
     # The next three are absent if the key cannot read the field group.
     gender: Gender | None = None
@@ -119,8 +123,12 @@ class ChannelEntry(BaseModel):
 
 
 class NoteOut(BaseModel):
+    """The one note shape (the follow-up plan): the field `due` is present only on a
+    follow-up, a note with a due date."""
+
     id: str
     date: str
+    due: str | None = None
     text: str
     source: EntityRef | None
     linked: list[EntityRef]
@@ -147,6 +155,9 @@ class GetPersonOut(BaseModel):
     channels: list[ChannelEntry] | None = None
     notes: list[NoteOut] | None = None
     notes_count: int | None = None
+    # The open follow-ups that link the person, the oldest due date first, at most 5
+    # (the follow-up plan). The field needs the field group `notes`, as `notes_count`.
+    follow_ups: list[NoteOut] | None = None
     # The sources of the values the key sees, as a separate list (the GDPR plan, part 1).
     sources: list[SourceEntry]
 
@@ -409,8 +420,9 @@ ResolveChoice = Literal["keep", "merge"]
 ChannelKind = Literal["phone", "whatsapp", "telegram", "mail"]
 NameKind = Literal["nickname", "alias"]
 ClearField = Literal[
-    "name", "description", "gender", "birthday", "died", "preferred_channel",
-    "interests", "skills", "likes", "dislikes", "enrichment", "location",
+    "name", "given_name", "middle_name", "family_name", "description", "gender", "birthday",
+    "died", "preferred_channel", "interests", "skills", "likes", "dislikes", "enrichment",
+    "location",
 ]  # fmt: skip
 # A birthday with a year, or `--MM-DD` (also `--MMDD`) if the year is not known.
 Birthday = Annotated[str, Field(pattern=r"^(\d{4}-\d{2}-\d{2}|--\d{2}-?\d{2})$")]
@@ -519,6 +531,9 @@ class FindProjectOut(BaseModel):
 class GetProjectOut(BaseModel):
     project: Project
     members: list[ProjectMemberOut]
+    # The open follow-ups that link the project, the oldest due date first, at most 5
+    # (the follow-up plan). The field needs the field group `notes`.
+    follow_ups: list[NoteOut] | None = None
 
 
 class EnrichmentIn(BaseModel):
@@ -543,6 +558,10 @@ class EnrichmentIn(BaseModel):
 class PersonOut(BaseModel):
     id: str
     name: str | None
+    # The name parts follow the name: present for every key that sees the person.
+    given_name: str | None = None
+    middle_name: str | None = None
+    family_name: str | None = None
     description: str | None
     # The next four are absent if the key cannot read the field group.
     gender: Gender | None = None
@@ -573,8 +592,9 @@ class SetPersonOut(BaseModel):
     person: PersonOut
     changed: list[
         Literal[
-            "name", "description", "gender", "birthday", "died", "names", "channels", "profiles",
-            "interests", "likes", "dislikes", "enrichment", "contacted_on",
+            "name", "given_name", "middle_name", "family_name", "description", "gender",
+            "birthday", "died", "names", "channels", "profiles", "interests", "likes",
+            "dislikes", "enrichment", "contacted_on",
         ]
     ]  # fmt: skip
 
@@ -591,20 +611,22 @@ class RecordNoticeOut(BaseModel):
 
 
 class DueItem(BaseModel):
-    """One item of the due list (the GDPR plan, part 5): the name of the person, the
-    kind, the date and the label. The item holds no ID: the bot shows the name and finds
-    the person by the name."""
+    """One item of the due list (the GDPR plan, part 5; the follow-up plan): the name
+    of the person or project, the kind, the date and the label. The item holds no ID:
+    the bot shows the name and finds the person by the name. An item of a follow-up
+    holds the `note`, with the ID for `closes`."""
 
     name: str
     kind: str
     date: str
     label: str | None = None
+    note: NoteOut | None = None
 
 
 class DueOut(BaseModel):
-    """The answer of `review_due`: the items that are due by the policy of a label,
-    newest first. `count` holds the number of the items the key sees. A hidden person
-    gives no item and no count."""
+    """The answer of `review_due`: the items that are due, the oldest date first.
+    `count` holds the number of the items the key sees. A hidden person gives no item
+    and no count."""
 
     items: list[DueItem]
     count: int

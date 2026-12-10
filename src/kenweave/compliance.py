@@ -20,10 +20,16 @@ KINDS = (
     "review_web",
     "proposed",
     "erasure_request",
+    "follow_up_due",
+    "follow_up_overdue",
 )
 
 # The window of `notice_due`: the deadline in the coming 7 days, today included.
 NOTICE_DUE_WINDOW = dt.timedelta(days=7)
+
+# The window of `follow_up_due`: the due date today or in the coming 7 days (the
+# follow-up plan). The constant is new, as the two windows can change apart.
+FOLLOW_UP_DUE_WINDOW = dt.timedelta(days=7)
 
 
 def _policy_labels_of(conn, scope, person_id) -> tuple[dict[str, list[str]], list[str]]:
@@ -92,7 +98,7 @@ def due_items(
     day: dt.date | None = None,
     include_id: bool = False,
 ) -> list[dict]:
-    """The due items of the key, one per person and kind, newest first.
+    """The due items of the key, one per person and kind, oldest date first.
 
     The kinds, by the rule of part 5 of the plan:
       - `notice_due`: an open notice with a deadline in the coming 7 days.
@@ -106,6 +112,17 @@ def due_items(
       - `proposed`: a value with the status proposed. Not tied to a policy: a person
         without a policy gets the item too, as the value still needs a confirm.
       - `erasure_request`: an open suggestion of the type `erasure_request` (part 7).
+      - `follow_up_due`: an open follow-up with the due date today or in the coming
+        7 days (the follow-up plan). A follow-up is a note with a due date that no
+        note closes yet.
+      - `follow_up_overdue`: an open follow-up after its due date. The two follow-up
+        kinds give an item only to a key with the field group `notes`, as the notes
+        of get_person: a key without the group gets no follow-up item and no count of
+        it.
+
+    The list sorts the oldest date first, for all kinds. A tie sorts by the name, then
+    by the kind. The order changed with the follow-up plan: the old order gave the
+    newest date first, and it dropped the most overdue items first under the limit.
 
     The review reference day of `review_no_contact` and `review_web` is the later of the
     day of the value (the last contact, or the newest old web value) and `reviewed_on`,
@@ -237,9 +254,76 @@ def due_items(
                 )
             )
 
+    # The follow-ups (the follow-up plan, part 6): open notes with a due date, in a
+    # separate query after the person loop. A follow-up is not part of a label policy:
+    # the store lists the open follow-ups of every person, also of a person without a
+    # policy. The query reads the follow-ups the key reads, through the visibility
+    # CTE: the key holds the label of the note, and the key sees every linked entity.
+    # A key without the field group `notes` gets no follow-up item and no count of it,
+    # as the notes of get_person (the field group rule of the follow-up plan).
+    if scope.can_see("notes"):
+        fu_rows = conn.execute(
+            # SQL: only the VISIBLE_CTE constant of the scope module goes into this string.
+            f"WITH {VISIBLE_CTE},"  # noqa: S608
+            " first_name AS ("
+            "  SELECT nl.note_id, e.id AS entity_id, e.type,"
+            "    coalesce(e.display_name, e.properties ->> 'description') AS display_name,"
+            "    row_number() OVER (PARTITION BY nl.note_id"
+            "      ORDER BY CASE e.type WHEN 'person' THEN 0 ELSE 1 END,"
+            "               e.created_at, e.id) AS rn"
+            "  FROM note_links nl JOIN entities e ON e.id = nl.entity_id"
+            "  WHERE e.type IN ('person', 'project'))"
+            " SELECT n.entity_id, n.date, n.text, n.source_id, n.due_on,"
+            "  fn.entity_id AS name_id, fn.display_name AS name, fn.type AS name_type,"
+            "  (SELECT e2.display_name FROM entity_labels el"
+            "    JOIN entities e2 ON e2.id = el.label_id"
+            "    WHERE el.entity_id = n.entity_id AND el.label_id = ANY(%(labels)s::uuid[])"
+            "    ORDER BY e2.display_name LIMIT 1) AS label"
+            " FROM notes n JOIN vis ON vis.id = n.entity_id"
+            " LEFT JOIN first_name fn ON fn.note_id = n.entity_id AND fn.rn = 1"
+            " WHERE n.due_on IS NOT NULL AND n.closed_by IS NULL",
+            service._params(scope),
+        ).fetchall()
+    else:
+        fu_rows = []
+    for r in fu_rows:
+        if not r["name"]:
+            continue
+        due_on = r["due_on"]
+        # A follow-up with the due date today is `follow_up_due`, as the boundary of
+        # `notice_due`. The local name keeps the parameter `kind` for the filter.
+        if due_on < day:
+            item_kind = "follow_up_overdue"
+        elif due_on <= day + FOLLOW_UP_DUE_WINDOW:
+            item_kind = "follow_up_due"
+        else:
+            continue
+        # The item holds the one note shape of the note, as the bot needs the ID for
+        # `closes`. The name is the first linked person, or the first linked project,
+        # with the description of a person without a name, as the person loop.
+        # The label is the label of the note the key holds, as the other items.
+        note = service._note_dict(
+            conn, scope, str(r["entity_id"]), r["date"], r["text"], r["source_id"], r["due_on"]
+        )
+        item = {
+            "name": r["name"],
+            "kind": item_kind,
+            "date": due_on.isoformat(),
+            "label": r["label"],
+            "note": note,
+        }
+        # The page links to the page of the entity that gives the name, where the Done
+        # button sits (the follow-up plan, section 10).
+        if include_id and r["name_id"] is not None:
+            item["id"] = str(r["name_id"])
+            item["type"] = r["name_type"]
+        items.append(item)
+
     if kind is not None:
         items = [i for i in items if i["kind"] == kind]
-    items.sort(key=lambda i: (i["date"], i["name"], i["kind"]), reverse=True)
+    # The oldest date first, for all kinds (the follow-up plan, section 14). The limit
+    # keeps the first items of this order, so the most overdue item stays in the list.
+    items.sort(key=lambda i: (i["date"], i["name"], i["kind"]))
     if limit is not None:
         items = items[:limit]
     if not include_id:

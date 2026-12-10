@@ -443,6 +443,61 @@ def test_the_delete_holds_no_value_of_the_person(world, admin_key):
         assert value not in text
 
 
+def test_the_forget_clears_the_name_parts(world, admin_key):
+    """The forget sets the three columns to null, as it sets the name. The redact leaves no
+    part value in the audit, as the name."""
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, admin_key)
+        assert scope is not None
+        person = service.set_person(
+            conn,
+            scope,
+            name="Test Person",
+            given_name="Test",
+            middle_name="Middle",
+            family_name="Person",
+        )["person"]
+        pid = person["id"]
+        service.forget_person(conn, scope, pid, "Een Persoon")
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT display_name, given_name, middle_name, family_name FROM entities WHERE id = %s",
+            (pid,),
+        ).fetchone()
+        # The name takes the placeholder. The parts are null, as the name is gone.
+        assert (row["display_name"], row["given_name"], row["middle_name"], row["family_name"]) == (
+            "Een Persoon",
+            None,
+            None,
+            None,
+        )
+    # The part values are in the log before the redact, and gone after it.
+    text = audit_text(world, pid)
+    for value in ("Test", "Middle", "Person"):
+        assert value not in text
+
+
+def test_the_delete_holds_no_value_of_the_name_parts(world, admin_key):
+    """After a delete, the audit holds no part value, as no name: the row of the delete
+    holds the counts only."""
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, admin_key)
+        assert scope is not None
+        pid = service.set_person(
+            conn, scope, name="Gone Person", given_name="Gone", family_name="Person"
+        )["person"]["id"]
+    # The values are in the log before the delete, so the check below is not empty.
+    text = audit_text(world, pid)
+    assert "Gone" in text and "Person" in text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, admin_key)
+        assert scope is not None
+        service.delete_person(conn, scope, pid)
+    text = audit_text(world, pid)
+    for value in ("Gone", "Person"):
+        assert value not in text
+
+
 # --- export, through the web -------------------------------------------------------------
 
 
