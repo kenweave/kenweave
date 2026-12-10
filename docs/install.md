@@ -86,13 +86,13 @@ Download `install.sh` from the release of the tag in the [kenweave repo](https:/
 
 ```
 cd ~
-KENWEAVE_TAG=v0.2.0-rc1
+KENWEAVE_TAG=v0.2.0
 curl -fsSL -o install.sh "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/install.sh"
 ```
 
 The script of a release holds the tag of its own release. Without a Compose file next to it, the script downloads the Compose file of that release from the kenweave repo. The script works alone.
 
-Expected: the file exists in the home folder, with size:
+Expected: the file exists in the home folder, and the command below shows it with a size of more than 0:
 
 ```
 ls -l ~/install.sh
@@ -211,6 +211,8 @@ ssh -L 8090:127.0.0.1:8090 <server>
 
 Expected: `http://127.0.0.1:8090` shows the list of the people. The web app uses the key from `.env.secrets`; `init` put it there, as `KENWEAVE_UI_KEY`.
 
+Check that the page shows the right install: the top of the page holds the line "Key:", with the name of the web key of the install. The page of another program shows no such line.
+
 When the check fails: the tunnel is on the wrong port, or the web app is down. Check the tunnel, then step 6 on the server.
 
 When the local port 8090 is in use on the laptop, use another local port, for example 18090:
@@ -218,6 +220,8 @@ When the local port 8090 is in use on the laptop, use another local port, for ex
 ```
 ssh -L 18090:127.0.0.1:8090 <server>
 ```
+
+Pick a port that no program holds. When the port is in use, ssh can keep the session and bind the port on IPv6 only. Then `127.0.0.1` reaches the other program of the port, and the page shows no "Key:" line.
 
 The web app accepts only the hosts `127.0.0.1:8090` and `localhost:8090` by default. For the new port, put this line in `~/kenweave/.env`, with your port in place of `<port>`:
 
@@ -239,7 +243,12 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/
 
 ## The admin writes of the web app
 
-The web app has no login. A reader who reaches the port of the web app gets the rights of the key of the web app. For that reason, the writes on the admin pages (the keys and the labels) are off by default.
+The web app has no login. A reader who reaches the port of the web app gets the rights of the key of the web app. For that reason, the writes on the admin pages are off by default. The switch guards these writes:
+
+- The delete and the forget of a person.
+- The keys: make and change a key, grant and revoke its labels, and change its role, its kind, its default label, its person and its public key. Enable and disable a key.
+- The labels: save a label, and save or clear the policy of a label.
+- The review actions on the review page: keep, confirm, record a notice, delete a value, and close.
 
 To turn the writes on, put the line below in `~/kenweave/.env`, and start the web app again:
 
@@ -391,7 +400,7 @@ When the check fails, the error names the host and the port that it tried, and i
 
 - "Postgres 18 or newer is required. This server is 17.12." (the version of your Postgres): the Postgres that the install reaches is older than 18. Install Postgres 18 (the requirements above), make the role and the database in it (the step 1), put the port of the new cluster in `KENWEAVE_DB_PORT` of `~/kenweave/.env`, and run the script with `--finish` again.
 - "The database is missing" or "The role is missing": the SQL of the step 1 did not run, or it ran on another Postgres. Make the database and the role (the step 1), and run the block of the step 2 (it makes the password, and it sets it on the role).
-- "The password of the role is wrong": the role and the line `KENWEAVE_DB_PASSWORD` of `~/kenweave/.env.secrets` have different passwords. Make the line empty (`sed -i 's/^KENWEAVE_DB_PASSWORD=.*//' ~/kenweave/.env.secrets`; the value is in no argument), and run the block of the step 2 again (it makes a new password, and it sets it on the role).
+- "The password of the role is wrong": the role and the line `KENWEAVE_DB_PASSWORD` of `~/kenweave/.env.secrets` have different passwords. Make the value of the line empty with `sed -i 's/^KENWEAVE_DB_PASSWORD=.*/KENWEAVE_DB_PASSWORD=/' ~/kenweave/.env.secrets`, and run the block of the step 2 again (it makes a new password, and it sets it on the role). The command keeps the name of the line, so the block of the step 2 finds it. The check of the step 2 prints `1` again after the block. The old value is in no argument.
 - "Postgres has no line in pg_hba.conf for the address of the container": add the line for the subnet of the network, with `scram-sha-256`, and restart Postgres (the step 3).
 - "Postgres does not accept the connection from here": the connection failed before Postgres answered (refused or timed out). Postgres runs, but the container cannot reach it. Look at `listen_addresses` (the step 3): it must hold the address of the Docker network, not only `localhost`.
 - any other error (Postgres writes its errors in another language, or the case is new): the error lists the four causes (the role or the database is missing, the password of the role is wrong, `pg_hba.conf` has no line for the subnet, or `listen_addresses` does not hold the address of the Docker network) and holds the first line of the Postgres error.
@@ -457,7 +466,19 @@ The store runs the migrations at each start. The version of the images is in the
 
 1. Read the release notes of the new tag. The notes of one tag are on `https://github.com/kenweave/kenweave/releases/tag/<tag>`, for example [v0.1.0](https://github.com/kenweave/kenweave/releases/tag/v0.1.0). The notes of each tag between the old and the new version count. The [list of the releases](https://github.com/kenweave/kenweave/releases) shows them all. A release with a breaking change says so under "Breaking changes". The version that runs is in the image lines of the Compose file of the install.
 
-2. Make a dump of the database first (the normal install). The dump holds the personal data of the store, so give it the mode 600 and keep it out of a shared folder. The `umask` in the command sets the mode before the file exists, so the file never has a wider mode:
+2. Count the data first, and make a dump of the database. The count shows the rows of the store per type, and the step 6 runs the count again and compares the two counts. Keep the output of the count. The count of the normal install:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -U kenweave -d kenweave -Atc 'SELECT type, count(*) FROM entities GROUP BY type ORDER BY type' </dev/null
+```
+
+For a --no-db install, run the count with the tools of your Postgres:
+
+```
+sudo -u postgres psql -p <port> -d kenweave -Atc 'SELECT type, count(*) FROM entities GROUP BY type ORDER BY type'
+```
+
+The dump holds the personal data of the store, so give it the mode 600 and keep it out of a shared folder. The `umask` in the command sets the mode before the file exists, so the file never has a wider mode. The dump of the normal install:
 
 ```
 ( umask 077 && docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db pg_dump -U kenweave kenweave </dev/null > ~/kenweave-backup-$(date +%F-%H%M).sql )
@@ -488,7 +509,7 @@ When the diff shows another change, move each setting into `.env` (Compose reads
 4. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag from the release of the tag, in its place:
 
 ```
-KENWEAVE_TAG=v0.2.0-rc1
+KENWEAVE_TAG=v0.2.0
 cp -p ~/kenweave/docker-compose.yaml ~/kenweave/docker-compose.yaml.old
 curl -fsSL -o ~/kenweave/docker-compose.yaml "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/docker-compose.install.yml"
 ```
@@ -522,6 +543,20 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store k
 ```
 
 Expected: the store answers, and the keys and the data are the same as before.
+
+Check that the migrations ran. The `kenweave` command has no migrate command, so the check runs the migrate module in the store container:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store python -m kenweave.migrate </dev/null
+```
+
+Expected: `Applied migrations: none`. The store ran the new migrations at its start (the step 5), and no migration waits. The command works for a --no-db install too: the store container holds the migrations of its image, and it reaches your Postgres with the settings of the install.
+
+Then run the count of the step 2 again, and compare the two counts. They must be the same. The count of the normal install:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -U kenweave -d kenweave -Atc 'SELECT type, count(*) FROM entities GROUP BY type ORDER BY type' </dev/null
+```
 
 A key that you disabled since the install shows as refused in the check, and that is correct. Then the check ends with the line "The check needs a key that the store accepts" and a non-zero exit code. To see the exit code, run `echo "exit: $?"` as the next command after the check. Compare the refused names with `keys list`: each refused key must be disabled there, and each active key of keys.txt must show "the store answered".
 
