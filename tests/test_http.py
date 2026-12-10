@@ -459,7 +459,8 @@ async def test_get_person_without_include_returns_all_parts(base_url, world):
     assert {"relations", "households", "channels", "notes_count"} <= set(full.structured_content)
     assert "notes" not in full.structured_content
     assert full.structured_content["notes_count"] == 2
-    assert set(core.structured_content) == {"person", "notes_count", "sources"}
+    # The follow-up plan adds the field follow_ups to the person answer, as the count.
+    assert set(core.structured_content) == {"person", "notes_count", "follow_ups", "sources"}
 
 
 def test_a_new_word_reaches_the_vocabulary_answer(world):

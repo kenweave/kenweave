@@ -74,6 +74,15 @@ This rule can hide useful notes from an agent with a narrow scope. That is the c
 
 The links say what a note is about. The label says who reads it. `add_note` takes an optional `audience`, the name of a label the key holds. The web app chooses the audience when a person makes a note, and a person changes it later on the note (see [mcp-tools.md](mcp-tools.md#add_note)). Done on 2026-11-23, decided on 2026-11-20 (see [roadmap.md](roadmap.md#audiences-for-notes-done)).
 
+A follow-up is a note with a due date (v0.40.0, the follow-up plan). The rule of the note applies to the follow-up and to the closing note:
+
+- A key that cannot see the follow-up, or that cannot see a linked entity of it, gets no item from `review_due`, no entry from the `follow_ups` of `get_person` or `get_project`, and no entry from `search_notes`. The lists have no count, so they give no sign of the hidden follow-up.
+- A key without the field group `notes` gets no follow-up item from `review_due`, and no `follow_ups` from `get_person` or `get_project`. This holds also when the key reads the follow-up, as the notes of `get_person`.
+- The `closes` of a call that names a hidden or an unknown note gives `not_found`, the same text for both.
+- The check of the erasure request covers the people of the follow-up: while a request is open, the store refuses a call that closes the follow-up, also when the call links another person. The people of a hidden note do not reach the check: a `closes` of a hidden note gives `not_found`, also when a person the note links has an open request.
+
+Added on 2026-12-09, decided in [follow-ups-plan.md](plans/done/follow-ups-plan.md).
+
 ## The audit log
 
 Each write adds rows to `audit_log`, in the same transaction as the write. A row holds the key, the tool, the action, the target, the old and new values, and the note. The log only grows: a row is never deleted.

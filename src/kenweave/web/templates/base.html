@@ -20,12 +20,11 @@
     <img src="/static/design/horizontal-logo-dark.webp" alt="" class="logo-dark" width="640" height="226">
   </a>
   <div class="navbar-links">
-    {{ nav('/', 'People', ('/people', '/merge')) }}
+    {{ nav('/', 'People', ('/people', '/merge', '/import', '/vcard')) }}
     {{ nav('/households', 'Households and places', ('/places',)) }}
     {{ nav('/projects', 'Projects', ()) }}
     {{ nav('/vocabulary', 'Vocabulary', ('/categories',)) }}
     {{ nav('/suggestions', 'Suggestions', ()) }}
-    {{ nav('/import', 'Import vCard', ()) }}
     {% if scope and scope.role == "admin" %}{{ nav('/review', 'Review', ()) }}{% endif %}
   </div>
   <div class="navbar-end">

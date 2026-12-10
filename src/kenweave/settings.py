@@ -1,7 +1,7 @@
 """The settings of the store, from the environment.
 
 The names changed from `PEOPLE_*` to `KENWEAVE_*` in the open-source release
-(docs/plans/open-source-release-plan.md, part 4). For one release the store still reads
+(docs/plans/done/open-source-release-plan.md, part 4). For one release the store still reads
 the old name of a setting. When only the old name is set, it wins, and the log holds a
 warning that names the new name. The warning never holds a value. The old names go out
 in the next release.

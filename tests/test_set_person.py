@@ -269,3 +269,72 @@ def test_names(conn, scope_of, ids, custom_scope):
     assert out["changed"] == ["names"]
     assert not {"gender", "birthday", "channels"} & set(out["person"])
     assert code_of(conn, scope_of("cos-bot"), person_id=jan, name="X") == "read_only"
+
+
+def test_the_name_parts_of_a_person(conn, scope_of, ids, custom_scope):
+    family_bot = scope_of("family-bot")
+    # The parts go in as optional strings, and the answer holds them, as it holds the name.
+    out = service.set_person(
+        conn,
+        family_bot,
+        name="Ruth Part",
+        given_name="Ruth",
+        middle_name="Miriam",
+        family_name="Part",
+    )  # fmt: skip
+    p = out["person"]
+    assert out["created"] and out["changed"] == ["family_name", "given_name", "middle_name", "name"]
+    assert p["given_name"] == "Ruth" and p["middle_name"] == "Miriam" and p["family_name"] == "Part"
+    pid = p["id"]
+    row = conn.execute(
+        "SELECT given_name, middle_name, family_name FROM entities WHERE id = %s", (pid,)
+    ).fetchone()
+    assert (row["given_name"], row["middle_name"], row["family_name"]) == ("Ruth", "Miriam", "Part")
+    # A call that leaves a part out keeps it. A call that names one part changes only that one.
+    out = service.set_person(conn, family_bot, person_id=pid, middle_name="Noor")
+    assert out["changed"] == ["middle_name"]
+    assert out["person"]["middle_name"] == "Noor" and out["person"]["given_name"] == "Ruth"
+    # An empty string is refused with the same error as an empty name.
+    assert code_of(conn, family_bot, person_id=pid, given_name="") == "invalid_input"
+    # The clear empties a part, as the clear of the name.
+    out = service.set_person(conn, family_bot, person_id=pid, clear=["middle_name"])
+    assert out["changed"] == ["middle_name"] and out["person"]["middle_name"] is None
+    # get_person holds the parts, as it holds the name, for a key without field groups.
+    jan = ids["jan"]
+    service.set_person(conn, family_bot, person_id=jan, middle_name="Fokke")
+    scope = custom_scope(ids, ["jan"], fields=())
+    got = service.get_person(conn, scope, jan)["person"]
+    assert got["name"] == "Jan Vos" and got["middle_name"] == "Fokke"
+    assert not {"gender", "birthday", "channels"} & set(got)
+
+
+def test_a_new_person_gets_the_name_from_the_parts(conn, scope_of, ids, custom_scope):
+    family_bot = scope_of("family-bot")
+    # A call that gives the parts and no name and no description gets the name from the
+    # given, middle and family name, when the given name or the family name is set (the
+    # plan, part B, open question 3).
+    out = service.set_person(
+        conn, family_bot, given_name="Yael", middle_name="Ada", family_name="Part"
+    )
+    p = out["person"]
+    assert out["created"] and out["changed"] == ["family_name", "given_name", "middle_name", "name"]
+    assert p["name"] == "Yael Ada Part" and p["given_name"] == "Yael"
+    # A call with only a middle name gets the same error as today.
+    assert code_of(conn, family_bot, middle_name="Alone") == "invalid_input"
+    # A call that gives the name and the parts keeps the name.
+    out = service.set_person(conn, family_bot, name="Yael Part", family_name="Part")
+    assert out["created"] and out["person"]["name"] == "Yael Part"
+    assert out["person"]["family_name"] == "Part"
+
+
+def test_the_parts_do_not_rename_an_existing_person(conn, scope_of):
+    family_bot = scope_of("family-bot")
+    # A change of a part on an existing person keeps the name (the plan, part B: the
+    # name from the parts is for a new person only).
+    pid = service.set_person(conn, family_bot, name="Dina Levi")["person"]["id"]
+    out = service.set_person(conn, family_bot, person_id=pid, family_name="Levi")
+    assert out["changed"] == ["family_name"]
+    assert out["person"]["name"] == "Dina Levi" and out["person"]["family_name"] == "Levi"
+    out = service.set_person(conn, family_bot, person_id=pid, given_name="Dina")
+    assert out["changed"] == ["given_name"]
+    assert out["person"]["name"] == "Dina Levi" and out["person"]["given_name"] == "Dina"

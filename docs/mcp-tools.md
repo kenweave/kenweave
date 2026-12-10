@@ -28,6 +28,7 @@ Return one person by ID, with all the parts that the key may read. A call can as
 - Households.
 - Channels and contact details.
 - `notes_count`: the number of the notes about the person that the key may read.
+- `follow_ups`: the open follow-ups that link the person (v0.40.0, the follow-up plan), with the due date.
 
 The default answer has no note text. The note text comes with `include` and `notes`, or with `search_notes` and `about_id`. Every relation and household entry has a `current` flag.
 
@@ -51,7 +52,7 @@ Find a project by name or by status. Use it before `get_project` and `set_projec
 
 ### `search_notes`
 
-Search notes by text, person, place and date. Return the newest notes first. A key reads a note only if it sees each linked entity and it holds the label of the note (see [scopes.md](scopes.md#notes)). A call needs a `query`, an `about_id` or a date. See the [schema](#search_notes-1).
+Search notes by text, person, place and date. Return the newest notes first. A key reads a note only if it sees each linked entity and it holds the label of the note (see [scopes.md](scopes.md#notes)). A call needs a `query`, an `about_id` or a date. The answer gives the due date of a note that has one (v0.40.0, the follow-up plan). See the [schema](#search_notes-1).
 
 ### `vocabulary_list`
 
@@ -61,13 +62,13 @@ A key reads the `label` scheme only through the labels it holds (see [scopes.md]
 
 ### `review_due`
 
-List the items that are due by the policy of a label (the GDPR plan, part 5). The bot calls it when the user asks what is due. See the [schema](#review_due).
+List the items that are due by the policy of a label (the GDPR plan, part 5), and the open follow-ups with their due date (v0.40.0, the follow-up plan). The bot calls it when the user asks what is due. The list gives the oldest date first. See the [schema](#review_due).
 
 ## Write tools
 
 ### `set_person`
 
-Make a person, or change the name, the description, the gender, the birthday, the nicknames, the aliases, the channels, the profile links and the networking fields. A call changes one name or one channel without the full list. The call can give a `source` for the values it writes, and `contacted_on` for the day of the last contact. See the [schema](#set_person-1).
+Make a person, or change the name, the name parts, the description, the gender, the birthday, the nicknames, the aliases, the channels, the profile links and the networking fields. A call changes one name or one channel without the full list. The call can give a `source` for the values it writes, and `contacted_on` for the day of the last contact. See the [schema](#set_person-1).
 
 ### `add_relation`
 
@@ -84,6 +85,8 @@ Keep an event with the date, the place and the people. See the [schema](#add_eve
 ### `add_note`
 
 Keep a note with the date, the source and the exact text. Link it to people, places and events. The optional `audience` is the label of the note. The label must be a label the key holds. The call can give a `source` for the note.
+
+The call can give a `due` (v0.40.0, the follow-up plan): the note becomes a follow-up, and the store lists it in the due list. The call can give a `closes`, the ID of a follow-up: the note closes the follow-up. A call that gives both `closes` and a new `due` moves the follow-up to the new date.
 
 If a person in the note is new, the tool can make the person, also without a full name. The tool returns what it saved, so the bot can show it to the user.
 
@@ -202,12 +205,13 @@ How the score works (phase 1): the search ignores case and accents. A name score
 
 ### `get_person`
 
-Input: `person_id`, and `include`, an optional array of `relations`, `household`, `channels` and `notes`. Without `include`, the answer has `relations`, `households`, `channels` and `notes_count`, and no note text. An empty array gives `person` and `notes_count`. Each part needs a field group: `relations`, `address`, `channels` and `notes`. Without the field group, the part is absent.
+Input: `person_id`, and `include`, an optional array of `relations`, `household`, `channels` and `notes`. Without `include`, the answer has `relations`, `households`, `channels`, `notes_count` and `follow_ups`, and no note text. An empty array gives `person`, `notes_count`, `follow_ups` and `sources`. Each part needs a field group: `relations`, `address`, `channels` and `notes`. Without the field group, the part is absent.
 
-Output: `{person, notes_count?, relations?, households?, channels?, notes?, sources}`.
+Output: `{person, notes_count?, follow_ups?, relations?, households?, channels?, notes?, sources}`.
 
-- `person`: `{id, name, description, aliases, gender?, birthday?, died?, deceased?, properties?}`. `birthday` is `YYYY-MM-DD`, or `--MM-DD` if the year is not known. `died` is `YYYY-MM-DD`, `YYYY` or `unknown`. `died` and `deceased: true` are present only for a person who died, and only for a key with the field group `birthday`. A bot speaks of this person in the past tense and does not suggest a call. `properties` has no `died`. In `properties` sits also `last_contact` (v0.27.0, the GDPR plan, part 4): the latest of the day the bot set with `contacted_on`, the date of an event the person `attends`, and the date of a note with the person as source. Only the events and the notes the key can see count; an event or a note the key cannot see does not move the day. `aliases` is a list of `{name, language, kind, used_by}`. `used_by` lists only the people that the key can see.
+- `person`: `{id, name, given_name, middle_name, family_name, description, aliases, gender?, birthday?, died?, deceased?, properties?}`. The name parts follow the name (v0.41.0, the name parts plan): the answer holds them for every key that sees the person, without a field group. A part the person does not have is `null`. `birthday` is `YYYY-MM-DD`, or `--MM-DD` if the year is not known. `died` is `YYYY-MM-DD`, `YYYY` or `unknown`. `died` and `deceased: true` are present only for a person who died, and only for a key with the field group `birthday`. A bot speaks of this person in the past tense and does not suggest a call. `properties` has no `died`. In `properties` sits also `last_contact` (v0.27.0, the GDPR plan, part 4): the latest of the day the bot set with `contacted_on`, the date of an event the person `attends`, and the date of a note with the person as source. Only the events and the notes the key can see count; an event or a note the key cannot see does not move the day. `aliases` is a list of `{name, language, kind, used_by}`. `used_by` lists only the people that the key can see.
 - `notes_count`: the number of the notes about the person that the key may read, with the note rule of [scopes.md](scopes.md#notes). It is present whenever the key has the field group `notes`, also with `include: []`. A key without the field group has no `notes_count`. The field is absent, not zero.
+- `follow_ups`: the open follow-ups that link the person (v0.40.0, the follow-up plan), at most five, the oldest due date first. Each entry has the shape of a note, with the due date in `due`. A follow-up is in the list only if the note rule of [scopes.md](scopes.md#notes) holds for it. A key without the field group `notes` has no `follow_ups`. The list has no count, so it gives no sign of a hidden follow-up.
 - `relations`: a list of `{link_id, predicate, direction, other, qualifier, role, start_date, end_date, current, label, category}`. `predicate` is the stored name. For `outgoing`, the person is the subject: "person —predicate→ other". For `incoming`, "other —predicate→ person". A symmetric predicate is always `outgoing`. `label` is the word of the relation from the point of view of the person, as the `related` tool gives it, for example `mother`. The list includes only relations where the key can see both ends. It includes ended relations and relations with the qualifier `step`. `current` is `true` if the relation is active on the day of the call, with the definition in [data-model.md](data-model.md#the-definition-of-current). The list also has the places and projects where the person is a member, for example a kindergarten: the predicate is `member_of`, with a role like `pupil`. `category` is the kind of place, for example `kindergarten`. It has the code of the term in the scheme `place_category`. It is present only when the other end is a place: an entry about a person or a project has no `category`, and a place without a category has none. The order of the list: the rows group by the relation and its direction, so each relation sits together. Inside a group, the order is the birth order of the people, as the `related` tool gives it, for a key with the field group `birthday`. For a key without the field group, the group sorts by the name, and the ID sorts the rest.
 - `households`: a list of `{link_id, place, address, start_date, end_date, current}`, with the same meaning of `current`. The `link_id` of a `relations` or `household` entry is the ID of the stored link. The web app uses it to end the link. This part has only the home, the `lives_at` link.
 - `channels`: a list of `{kind, value, preferred}`, with the preferred channel first.
@@ -272,15 +276,28 @@ Output: `{created, relation: {id, subject, predicate, object, qualifier, role, s
 
 ### `add_note`
 
-Input: `text`. Optional: `date` (default: today), `source_id`, `linked_ids`, `new_people`, `audience` and `source`. A new person is `{name?, description?, gender?}` and needs a name or a description. `audience` is the name of a label the key holds, case-insensitive. `source` is the object `{kind, url?, purpose?}` (v0.26.0, the GDPR plan), the source of the note text.
+Input: `text`. Optional: `date` (default: today), `source_id`, `linked_ids`, `new_people`, `audience`, `source`, `due` and `closes` (v0.40.0, the follow-up plan). A new person is `{name?, description?, gender?}` and needs a name or a description. `audience` is the name of a label the key holds, case-insensitive. `source` is the object `{kind, url?, purpose?}` (v0.26.0, the GDPR plan), the source of the note text. `due` is a date `YYYY-MM-DD`: the note becomes a follow-up. `closes` is the ID of a note with a due date: the note closes it.
 
 The note gets the default label of the key, or the label of the `audience` if the call gives one. Each new person gets the default label of the key. The note links to `linked_ids` and to the new people. The key needs write access. All IDs must be visible to the key.
 
 The links say what the note is about. The label of the note is its audience, and it limits which keys read the note (see [scopes.md](scopes.md#notes)). An `audience` the key does not hold gives `not_found`. The answer names only the value the call sent, and it tells the call to use a label the key holds. A note about a place links the place, so the place page and `search_notes` with `about_id` find it.
 
+The follow-up rules (v0.40.0, the follow-up plan):
+
+- A note with a `due` needs a person or a project in the final link set, or `invalid_input`. A note with a due date that is only about a place or an event is a note, not a follow-up. The due date is on or after the date of the note, or `invalid_input`.
+- A `closes` that is no note ID, a note the key cannot see, or a note without a due date gives `not_found` or `invalid_input`, as the case is. A hidden or an unknown ID gives the same text: `not_found`.
+- A follow-up that a note closes already gives `invalid_input`. The text names the day of the closing note if the key can read the closing note.
+- A call that gives no `linked_ids` and a `closes` copies the links of the follow-up to the new note. A call that gives `linked_ids` uses only those links.
+- A closing note with no `audience` gets the label of the follow-up, so it is visible to the same keys.
+- A call that gives `closes` and a new `due` moves the follow-up: the old note closes, and the new note is open with the copied links and the new due date, in one transaction.
+- A note with a due date is not a contact: it does not move `last_contact`. The closing note with the person as source moves it, as each other note.
+- While an erasure request is open for a person the follow-up links, the store refuses the call with `forbidden`, as each other write about the person.
+
+Example: the bot promises to send Jan the slides of a talk. The call is `{"text": "Send Jan the slides.", "linked_ids": ["<Jan>"], "due": "2026-12-10", "audience": "work"}`. Jan does not answer, and the bot moves the follow-up with `{"text": "Jan did not answer. I check again.", "closes": "<the ID>", "due": "2026-12-13"}`: the store closes the old note, and the new note is open with the link to Jan and the new date. When the bot sends the slides, it calls `{"text": "Sent the slides.", "closes": "<the ID>"}`: the note closes the follow-up.
+
 Example: a note on the kindergarten "De Regenboog" holds the entry code. The family key writes it with `{"audience": "family"}`. A key that sees the kindergarten but holds only `daycare` reads no code. A bot that reads the code gives it only to a person who asks for it.
 
-Output: `{note: {id, date, text, source, linked}, created_people: [EntityRef]}`.
+Output: `{note: {id, date, due?, text, source, linked}, created_people: [EntityRef]}`. `due` is present only when the call gives a due date.
 
 ## Phase 1 tool schemas
 
@@ -346,7 +363,7 @@ Output: `{items: [{event: {id, name, date, end_date, description, place, people}
 
 Input: `query`, `about_id` (a person, place or event), `date_from`, `date_to` and `limit` (1 to 50, default 10). A call needs a `query`, an `about_id` or a date, or it fails with `invalid_input` (v0.21.0).
 
-Output: `{items: [{id, date, text, source, linked, score?}], count}`. The newest note comes first. `score` is present only with a `query`.
+Output: `{items: [{id, date, due?, text, source, linked, score?}], count}`. The newest note comes first. `score` is present only with a `query`. `due` is present only for a note that has a due date (v0.40.0, the follow-up plan).
 
 - The key needs the field group `notes`. A key reads a note only if it sees each linked entity and it holds one of the labels of the note (see [scopes.md](scopes.md#notes)).
 - The text search drops stop words and stems words in English and Dutch. If it finds nothing, it tries a match that allows typos.
@@ -373,10 +390,11 @@ Input: all optional.
 |---|---|
 | `person_id` | The person to change. Without it, the tool makes a new person. |
 | `name`, `description` | Set the value. |
+| `given_name`, `middle_name`, `family_name` | The parts of the name (v0.41.0, the name parts plan). Free text. A new person with the parts and no name and no description gets the name from the given, middle and family name, in that order. |
 | `gender` | `male`, `female` or `other`. |
 | `birthday` | `YYYY-MM-DD`, or `--MM-DD` if the year is not known. One form replaces the other. |
 | `died` | `YYYY-MM-DD`, `YYYY` or `unknown`. A full date goes into the column `death_date`, a year or `unknown` into `properties.died`. One form replaces the other. Another form, a day or a year after today, and a day or a year before the birthday give `invalid_input` with an example, and the call writes nothing. A birthday that a call sets after a stored death is checked in the same way. Needs the field group `birthday`. |
-| `clear` | A list of fields to empty: `name`, `description`, `gender`, `birthday`, `died`, `preferred_channel`, `interests`, `skills`, `likes`, `dislikes`, `enrichment` and `location`. |
+| `clear` | A list of fields to empty: `name`, `description`, `gender`, `birthday`, `died`, `given_name`, `middle_name`, `family_name`, `preferred_channel`, `interests`, `skills`, `likes`, `dislikes`, `enrichment` and `location`. |
 | `add_names` | `[{name, kind?, language?, used_by?}]`. `kind` is `nickname` or `alias`. The default is `alias` if `used_by` is given, otherwise `nickname`. `language` is a language code such as `he`, or the name of a language, for example `Hebrew`. The store keeps the code. |
 | `remove_names` | `[{name, kind?, language?}]`. The match ignores case. `kind` and `language` limit the match. `language` takes the same values as in `add_names`. |
 | `add_channels` | `[{kind, value, preferred?}]`. `kind` is `phone`, `whatsapp`, `telegram` or `mail`. |
@@ -390,10 +408,11 @@ Input: all optional.
 | `source` | `{kind, url?, purpose?}`, the source of the values the call writes (v0.26.0, the GDPR plan). `kind` is a word of the scheme `source_kind`: `from_person`, `web`, `other_person` or `import`. A `kind` of `web` needs a `url`. `purpose` is a short text, why the user wanted the fact. The source is recorded for each value the call writes. See the rules below. |
 | `contacted_on` | `YYYY-MM-DD`, the day of the last meeting, call or mail with the person (v0.27.0, the GDPR plan, part 4). The store keeps the latest date only. Needs the field group `properties`. A day after today and a value that is no date give `invalid_input`. |
 
-Output: `{created, person: {id, name, description, aliases, gender?, birthday?, died?, deceased?, channels?, properties?}, changed}`. `changed` lists the parts that this call changed: `name`, `description`, `gender`, `birthday`, `died`, `names`, `channels`, `profiles`, `interests`, `skills`, `likes`, `dislikes`, `enrichment` and `location`.
+Output: `{created, person: {id, name, given_name, middle_name, family_name, description, aliases, gender?, birthday?, died?, deceased?, channels?, properties?}, changed}`. `changed` lists the parts that this call changed: `name`, `given_name`, `middle_name`, `family_name`, `description`, `gender`, `birthday`, `died`, `names`, `channels`, `profiles`, `interests`, `skills`, `likes`, `dislikes`, `enrichment` and `location`.
 
-- The key needs write access. It needs the field group `gender`, `birthday`, `channels` or `properties` only if the call sets or clears that part. Names need no field group. A part that the key cannot read is absent from the answer.
+- The key needs write access. It needs the field group `gender`, `birthday`, `channels` or `properties` only if the call sets or clears that part. Names and the name parts need no field group. A part that the key cannot read is absent from the answer.
 - A field that the call leaves out stays. To empty a field, put it in `clear`. A field with a value that is also in `clear` fails with `invalid_input`. So does an empty string. A person keeps a name or a description.
+- The name parts (v0.41.0, the name parts plan) are stored as they are, without a check against `name`. The main use is a middle name that is not in the name. A new person with the parts and no name and no description gets the name from the given, middle and family name, in that order, only when `given_name` or `family_name` is set. A call with only `middle_name` fails with `invalid_input`, as a call without a name and a description. A call that gives the name and the parts keeps the name. Example: `{"given_name": "Yael", "middle_name": "Ada", "family_name": "Part"}` makes a person with the name `Yael Ada Part`.
 - `preferred_channel` in `clear` takes the preferred flag away and keeps the channels.
 - A new person needs a name or a description, and gets the default label of the key. With `labels`, the new person gets the labels of the list instead. A label name the key does not hold gives `not_found`, the same as a name that is no label. `labels` works only on a new person: a call that changes a person gives `invalid_input`, and a call that the name guard returns gives the same error. A bot cannot change the labels of a record; a person changes them in the web app. On a new person, `clear` and the remove lists do nothing.
 - A new person with the name of a visible person fails with `invalid_input`, and the message gives the ID of that person. The name match ignores case and accents. To make a second person with the same name, give `force_new`. A person that the key cannot see does not count.
@@ -491,9 +510,10 @@ Output: `{items: [{project: {id, name, description, status, links?}, score?}], c
 
 Input: `project_id`, a project ID. Optional: `include_ended`.
 
-Output: `{project: {id, name, description, status, links?}, notes_count?, members: [{link_id, person, role, start_date, end_date, current}]}`. The `link_id` of a member entry is the ID of the stored link. `links` are present only with the field group `properties`.
+Output: `{project: {id, name, description, status, links?}, notes_count?, follow_ups?, members: [{link_id, person, role, start_date, end_date, current}]}`. The `link_id` of a member entry is the ID of the stored link. `links` are present only with the field group `properties`.
 
 - `notes_count` is the number of the notes about the project that the key may read, with the note rule of [scopes.md](scopes.md#notes), as in `get_person`. It is present whenever the key has the field group `notes`. A key without the field group has no `notes_count`. The field is absent, not zero. The bot reads the notes with `search_notes` and the `about_id` of the project.
+- `follow_ups` is the open follow-ups that link the project (v0.40.0, the follow-up plan), at most five, the oldest due date first, with the note rule of [scopes.md](scopes.md#notes), as in `get_person`. The list has no count, so it gives no sign of a hidden follow-up.
 
 - The default list holds the current members, with the definition in [data-model.md](data-model.md#the-definition-of-current). `include_ended` adds the ended members.
 - A hidden ID gives `not_found`, the same as an unknown ID. The list holds only visible members, and it has no count (see [scopes.md](scopes.md#the-leak-rule-for-derived-relations)).
@@ -549,15 +569,15 @@ Output: `{person: EntityRef, closed}`. `closed` is the number of notices the cal
 
 ### `review_due`
 
-Input: an optional `kind`, one of `notice_due`, `notice_overdue`, `review_no_contact`, `review_web`, `proposed` or `erasure_request`; without a kind, the list has all the kinds. Optional: `limit` (a number above zero, default 20).
+Input: an optional `kind`, one of `notice_due`, `notice_overdue`, `review_no_contact`, `review_web`, `proposed`, `erasure_request`, `follow_up_due` or `follow_up_overdue`; without a kind, the list has all the kinds. Optional: `limit` (a number above zero, default 20).
 
-Output: `{items, count}`. Each item has `name` (the name of the person), `kind`, `date` (`YYYY-MM-DD`) and `label` (the label that the key holds, or nothing). `count` holds the number of the items.
+Output: `{items, count}`. Each item has `name`, `kind`, `date` (`YYYY-MM-DD`), `label` (the label that the key holds, or nothing) and `note` (the follow-up item only: the note with the ID for `closes`). `count` holds the number of the items. The list gives the oldest date first, for all kinds; a tie sorts by the name, then by the kind. The limit keeps the first items of the order.
 
 - A read tool. The bot calls it when the user asks what is due (the GDPR plan, part 5). The page of the web app and the tool give the same items: both call the same function of the store.
-- The kinds fire by the rule of the plan: `notice_due` is an open notice with a deadline in the coming 7 days; `notice_overdue` is an open notice after its deadline; `review_no_contact` is the last contact older than `review_no_contact_days` and no review after that day; `review_web` is a web value older than `review_web_days` and no review after that day; `proposed` is a value with the status `proposed`; `erasure_request` is an open suggestion of the type `erasure_request`.
+- The kinds fire by the rule of the plan: `notice_due` is an open notice with a deadline in the coming 7 days; `notice_overdue` is an open notice after its deadline; `review_no_contact` is the last contact older than `review_no_contact_days` and no review after that day; `review_web` is a web value older than `review_web_days` and no review after that day; `proposed` is a value with the status `proposed`; `erasure_request` is an open suggestion of the type `erasure_request`; `follow_up_due` is an open follow-up with the due date today or in the coming 7 days (v0.40.0, the follow-up plan); `follow_up_overdue` is an open follow-up after its due date. A key without the field group `notes` gets no follow-up item and no count of it, as the notes of `get_person`.
 - The day of a review is `reviewed_on` on the person; the review periods count from that day. A person with no last contact counts `review_no_contact` from the day the record was made.
 - The policy of a person is the effective policy: the shorter period of each rule of its labels. An item names only a label the key holds, as the purpose error of step 3: a label the key does not hold is not named.
-- The tool never returns an item about a hidden person, and it gives no count of hidden items. The item holds no ID, as the bot shows the name and finds the person by the name.
+- The tool never returns an item about a hidden person, and it gives no count of hidden items. The item holds no ID, as the bot shows the name and finds the person by the name. A follow-up item names the first linked person, or the first linked project, with the description of a person without a name. A follow-up the key cannot read, or that links a hidden entity, gives no item and no count, as the note rule of [scopes.md](scopes.md#notes) hides the note.
 
 ## Review tool schemas (the key-kind plan, part 4)
 

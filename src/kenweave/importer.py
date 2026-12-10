@@ -37,9 +37,13 @@ def find_matches(conn: psycopg.Connection, scope: Scope, card: Card) -> list[dic
         entry["strength"] = max(entry["strength"], strength)
 
     if card.uid:
+        # The UID is the stored vcard_uid, or the ID of the person. The second form is
+        # what the export writes when the person has no vcard_uid
+        # (docs/plans/done/vcard-export-plan.md).
         rows = conn.execute(
-            "SELECT id FROM entities WHERE type = 'person' AND properties ->> 'vcard_uid' = %s",
-            (card.uid,),
+            "SELECT id FROM entities WHERE type = 'person' AND ("
+            " properties ->> 'vcard_uid' = %s OR lower(id::text) = lower(%s))",
+            (card.uid, card.uid),
         ).fetchall()
         for r in rows:
             add(str(r["id"]), "same vCard UID", 3)
@@ -226,6 +230,9 @@ def _create(conn: psycopg.Connection, scope: Scope, card: Card, labels: list[str
         conn,
         scope,
         name=card.name,
+        given_name=card.given_name,
+        middle_name=card.middle_name,
+        family_name=card.family_name,
         birthday=card.birthday if can_birthday else None,
         birthday_no_year=card.birthday_no_year if can_birthday else None,
         death_date=card.death_date if can_birthday else None,
@@ -275,6 +282,10 @@ def _add_to(conn: psycopg.Connection, scope: Scope, card: Card, person_id: str) 
         new = [p for p in card.profiles if (p["site"], p["url"]) not in have]
         if new:
             changes["profiles"] = list(props.get("profiles") or []) + new
+    for part in ("given_name", "middle_name", "family_name"):
+        # The name parts go in the same way as the other fields: the empty parts only.
+        if getattr(card, part) and not current.get(part):
+            changes[part] = getattr(card, part)
     if changes:
         service.update_person(conn, scope, person_id, changes)
     _merge_names_and_channels(conn, scope, card, person_id)

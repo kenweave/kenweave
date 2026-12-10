@@ -58,14 +58,60 @@ def _full_name(name: str) -> str:
     return f"{name}_{worker}" if worker else name
 
 
-def _fresh_database(name: str) -> str:
+# The databases this test process made, in the order it made them. The fixtures below
+# drop each one at the end of the test or the module that made it. Without the drop, one
+# run keeps a database of each module and each worker at the same time, and that filled
+# the 1 GB tmpfs of the CI Postgres on 2026-12-09.
+_made: list[str] = []
+# The database of the session fixture `world`. Every module uses it, so it stays until
+# the end of the session.
+_kept: set[str] = set()
+
+
+def _fresh_database(name: str, keep: bool = False) -> str:
     full = _full_name(name)
     # The admin connection goes to the default database "postgres", which every
     # Postgres holds (also the CI service container).
     with psycopg.connect(_conninfo("postgres"), autocommit=True) as admin:
         admin.execute(f'DROP DATABASE IF EXISTS "{full}" WITH (FORCE)')
         admin.execute(f'CREATE DATABASE "{full}"')
+    _made.append(full)
+    if keep:
+        _kept.add(full)
     return _conninfo(full)
+
+
+def _drop_databases(names: list[str], keep: set[str]) -> None:
+    names = [n for n in dict.fromkeys(names) if n not in keep]
+    if not names:
+        return
+    with psycopg.connect(_conninfo("postgres"), autocommit=True) as admin:
+        for full in names:
+            # FORCE ends a connection that a fixture left open.
+            admin.execute(f'DROP DATABASE IF EXISTS "{full}" WITH (FORCE)')
+
+
+# Autouse fixtures start before the other fixtures of their scope and stop after them. So
+# each one sees only the databases that its own scope made, and it drops them when the
+# connections of those fixtures are closed.
+@pytest.fixture(scope="session", autouse=True)
+def _drop_session_databases():
+    yield
+    _drop_databases(_made, set())
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _drop_module_databases():
+    start = len(_made)
+    yield
+    _drop_databases(_made[start:], _kept)
+
+
+@pytest.fixture(autouse=True)
+def _drop_test_databases():
+    start = len(_made)
+    yield
+    _drop_databases(_made[start:], _kept)
 
 
 def _migrate_upto(conn: psycopg.Connection, tmp_path: Path, upto: int) -> None:
@@ -162,7 +208,7 @@ def set_db_settings(monkeypatch, world: World) -> None:
 
 @pytest.fixture(scope="session")
 def world() -> World:
-    conninfo = _fresh_database("people_test")
+    conninfo = _fresh_database("people_test", keep=True)
     with psycopg.connect(conninfo, row_factory=dict_row) as conn:
         migrate(conn)
         ids = seed.load(conn)

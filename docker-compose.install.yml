@@ -55,7 +55,7 @@ services:
       retries: 30
 
   store:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0@sha256:22f2f18e0ac757bee7af4e5e9862903ba1f30f2742f01ff2682eaf90c9f6218a}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.2.0-rc1}
     depends_on:
       db:
         condition: service_healthy
@@ -79,7 +79,7 @@ services:
 
   # The web app. It has no login. It listens on the host loopback address only.
   ui:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.1.0@sha256:22f2f18e0ac757bee7af4e5e9862903ba1f30f2742f01ff2682eaf90c9f6218a}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.2.0-rc1}
     command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
     depends_on:
       db:

@@ -3,6 +3,7 @@
 {% block content %}
 <h1 dir="auto">{{ project.name }}</h1>
 <p class="muted">{{ project.status or 'active' }}</p>
+<dl class="dl"><dt>Labels</dt><dd>{% for l in labels %}{{ l.name }}{{ ', ' if not loop.last }}{% else %}-{% endfor %}</dd></dl>
 {% if project.description %}<p dir="auto">{{ project.description }}</p>{% endif %}
 {% if 'properties' in scope.fields and project.links %}
 <h2>Links</h2>
@@ -31,6 +32,20 @@
           <input class="input" type="date" name="end_date" aria-label="End date"> <button class="btn btn-secondary">Save</button></form></details>{% endif %}{% endif %}</td></tr>
   {% else %}<tr><td class="muted">No members.</td></tr>{% endfor %}
 </table>
+{% if follow_ups is defined %}
+<h2>Follow-ups</h2>
+<table class="table table-compact">
+  {% for n in follow_ups %}
+  <tr><td class="muted small nowrap">Due {{ n.due }}</td>
+      <td dir="auto">{{ n.text }}
+        {% if n.source %}<div class="muted small">from {% if n.source.type == 'person' %}<a href="/people/{{ n.source.id }}" dir="auto">{{ n.source.name or n.source.description }}</a>{% else %}{{ n.source.name or n.source.description }}{% endif %}</div>{% endif %}
+      </td>
+      <td>{% if scope.can_write %}<form method="post" action="/notes/{{ n.id }}/done" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/projects/{{ project.id }}">
+        <button class="btn btn-secondary">Done</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">No open follow-ups.</td></tr>{% endfor %}
+</table>
+{% endif %}
 {% if scope.can_write and 'relations' in scope.fields %}
 <h2>Add a member</h2>
 <form method="post" action="/members" class="card">

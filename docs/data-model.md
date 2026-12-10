@@ -20,6 +20,7 @@ The store is a graph. Each node is an entity: a person, a place, a project, an e
 A person has:
 
 - A name, and nicknames in each language.
+- The parts of the name (v0.41.0, the name parts plan, migration 0029): `given_name`, `middle_name` and `family_name`, three optional text columns on the person. The parts follow the name: they are visible to every key that sees the person, without a field group. The vCard export writes the N line from the parts, and the import fills them from the N line (see [vcard.md](vcard.md)). A forget, a delete and a redact clear the parts with the name.
 - A birthday. If only the day and month are known, the store keeps them in `properties.birthday_no_year` in the form `--MM-DD`. The `birthday` column is a `date`, so it needs a year. The tools show and take both forms in one field `birthday`: `YYYY-MM-DD` or `--MM-DD`.
 - A death. A full date goes into the column `death_date` (`date`). If only the year is known, `properties.died` holds the year `YYYY`. If the death is known but not the date, `properties.died` holds the word `unknown`. The store keeps one of the two, never both: a new value in one form clears the other. The tools show and take the three forms in one field `died`. A person with a value in `died` is deceased, and the answers say `deceased: true`. A death does not end a relation. The kinship words stay, so a man who died is still the father. The death must not be in the future, and must not be before the birthday (a year counts as the year of the death). A birthday without a year has nothing to compare. The field group `birthday` covers `died` and `deceased`.
 - Channels: the ways to reach the person (see [Channels](#channels)).
@@ -173,10 +174,13 @@ A note is a record with:
 - The source: who told it.
 - The exact text.
 - Links to the people, places and events that it is about.
+- A due date, when the note is a follow-up.
 
 A user gives a note to the bot on purpose. The bot keeps the exact text and shows the user what it saved, so the user can fix a mistake.
 
 The links say what a note is about. The label of a note is its audience, and it says which key reads it (see [scopes.md](scopes.md#notes)). A key sees a note only if it sees every linked entity and it holds one of the labels of the note. `add_note` takes an optional `audience`, and the web app chooses the audience when a person makes a note and changes it later (see [mcp-tools.md](mcp-tools.md#add_note)). Updated on 2026-11-23.
+
+A note with a due date is a follow-up (v0.40.0, the follow-up plan): the bot wants to do something for a person or a project after the due date. The due date goes in `due_on`, and it is a `date`, as the column of a value with a type. A follow-up is open until another note closes it: the closing note gets the ID of the follow-up in `closed_by`, and the follow-up keeps its due date. When the call gives no audience, the closing note gets the label of the follow-up, so it is visible to the same keys. The visibility rule of a note applies to the follow-up and to the closing note. A follow-up needs a person or a project in its links, and a note with a due date that is only about a place or an event is a note, not a follow-up. The due list (v0.27.0, the GDPR plan, part 4) lists an open follow-up with the kind `follow_up_due` when the due date is today or in the coming 7 days, and with the kind `follow_up_overdue` when the due date is past. The list gives the oldest date first, for all kinds. A note with a due date is not a contact: it does not move `last_contact`, and the closing note counts as a contact like each other note. Updated on 2026-12-09.
 
 The store does not take facts from chats with an LLM. Some memory systems for agents do this. For family data, we want facts that a person entered and checked.
 
@@ -267,7 +271,7 @@ These tables support the core:
 | `names` and `name_users` | Nicknames and aliases, with the language (a code of the table `languages`) and the people who use each alias. A trigram index covers the names. |
 | `channels` | The ways to reach a person. One channel can be the preferred one. |
 | `entity_labels` | The labels of each entity. |
-| `notes` and `note_links` | The text, date and source of a note, and the entities that it links to. |
+| `notes` and `note_links` | The text, date and source of a note, and the entities that it links to. A note with a due date is a follow-up: `due_on` holds the due date, and `closed_by` holds the ID of the note that closes it (v0.40.0, the follow-up plan). |
 | `keys` and `key_labels` | The API keys and their scopes (see [scopes.md](scopes.md)). A key has the kind `person` or `agent`, and an optional `person_id`: the person record who holds the key, or the owner the bot acts for by default (the key-kind plan, parts 1 and 2). |
 | `vocabulary_schemes`, `vocabulary_terms` and `vocabulary_term_labels` | The controlled vocabulary (see [Vocabulary](#vocabulary)). One row per scheme, one per term, one per label in a language. The migration drops the table `categories`. |
 | `audit_log` | The audit table. |
@@ -279,7 +283,7 @@ A household is a place with `{"category": "household", "address": {...}}` in `pr
 
 The `entities` table has typed columns for `type`, `display_name`, `gender` and `birthday`, and the `properties` JSON column for the rest. The rule for a new value:
 
-- A value gets a typed column when it has a type or a closed domain, and the rules of the store use it. `birthday` is a `date`, and the derived start of a parent relation is date arithmetic on it. `death_date` is a `date` for the same reason: the check against the birthday and the birthday list use it. `gender` is a closed list, and the kinship naming reads it in every derived query to pick the word. `contacted_on` is a `date` (v0.27.0, the GDPR plan, part 4): the day of the last contact, the store keeps the latest date only, and it computes `last_contact` from it with the events and the notes that the key can see.
+- A value gets a typed column when it has a type or a closed domain, and the rules of the store use it. `birthday` is a `date`, and the derived start of a parent relation is date arithmetic on it. `death_date` is a `date` for the same reason: the check against the birthday and the birthday list use it. `gender` is a closed list, and the kinship naming reads it in every derived query to pick the word. `contacted_on` is a `date` (v0.27.0, the GDPR plan, part 4): the day of the last contact, the store keeps the latest date only, and it computes `last_contact` from it with the events and the notes that the key can see. `due_on` is a `date` (v0.40.0, the follow-up plan): the due date of a follow-up, and the due list compares it to the current day. The name parts are text columns (v0.41.0, the name parts plan): the vCard export writes the N line from them, the import fills them, and the merge compares them as fields.
 - A value goes into `properties` when the store stores it and shows it, but does not reason over it with typed logic. Examples: `description` (free text, full-text searched), `address`, `vcard_uid`, `birthday_no_year`, `died`, the profile links `profiles`, and the networking fields `interests`, `likes`, `dislikes` and `enrichment`.
 - The schema enforces the columns and not the JSON. A `CHECK` keeps `gender` and `birthday` on persons only, and another `CHECK` does the same for `death_date`, and it holds `gender` to the closed list. Postgres checks a column even in a SQL that the code does not write. A value in `properties` has no such rule.
 

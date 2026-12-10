@@ -24,6 +24,13 @@
   </div>
   <datalist id="country-list">{% for c in countries %}<option value="{{ c.name }}">{{ c.code }}</option>{% endfor %}</datalist>
   <p class="muted small">Type a country name in English or Dutch, or a code such as NL. The store keeps the code. The address is optional. Leave it empty if the place has no address.</p>
+  <fieldset class="fieldset"><legend>Labels</legend>
+    {% for l in all_labels %}
+    <label class="check"><input type="checkbox" name="labels" value="{{ l.id }}" {{ 'checked' if l.id in v.labels }}> {{ l.name }}</label>
+    {% endfor %}
+    {% set d = all_labels|selectattr('id', 'equalto', scope.default_label_id)|first %}
+    <p class="muted small">The place gets the labels that you choose. If you choose none, the place gets the default label{% if d %} ({{ d.name }}){% endif %}.</p>
+  </fieldset>
   <p><button class="btn btn-primary">Save</button> <a href="/households">Cancel</a></p>
 </form>
 {% endblock %}

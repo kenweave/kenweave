@@ -21,6 +21,7 @@
       <div class="small muted">
         {% if c.birthday %}Birthday {{ c.birthday }}.{% elif c.birthday_no_year %}Birthday {{ c.birthday_no_year }} (no year).{% endif %}
         {% if c.death_date %}Passed away {{ c.death_date }}.{% elif c.death_year %}Passed away {{ c.death_year }}.{% endif %}
+        {% if c.given_name or c.middle_name or c.family_name %}Name parts: {% for part in (c.given_name, c.middle_name, c.family_name) if part %}{{ part }}{{ ' ' if not loop.last }}{% endfor %}.{% endif %}
         {% if c.nicknames %}Nicknames: {{ c.nicknames|join(', ') }}.{% endif %}
         {% for ch in c.channels %}{{ ch.kind }}: {{ ch.value }}{{ ' (preferred)' if ch.preferred }}{{ '; ' if not loop.last }}{% endfor %}
         {% if c.profiles %}Profiles: {% for pr in c.profiles %}{{ pr.site }} <a href="{{ pr.url }}">{{ pr.url }}</a>{{ '; ' if not loop.last }}{% endfor %}{% endif %}

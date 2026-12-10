@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import anyio.to_thread
 import jinja2
@@ -34,6 +35,7 @@ from .. import (
     kinship,
     licensing,
     merge,
+    periods,
     requester,
     search,
     service,
@@ -64,6 +66,9 @@ from . import security
 
 HERE = Path(__file__).parent
 PAGE_SIZE = 50
+# The cap of the multi export (docs/plans/done/vcard-export-plan.md): the file is never cut at
+# the cap. A bigger number is refused with a message.
+VEXPORT_CAP = 500
 IMPORT_TTL = 30 * 60
 MAX_CARDS = 2000
 MAX_FILE = 5 * 1024 * 1024
@@ -505,7 +510,8 @@ class WebApp:
     @staticmethod
     def _blank_person(scope: Scope) -> dict:
         return {
-            "id": None, "name": "", "description": "", "gender": "", "birthday": "",
+            "id": None, "name": "", "given_name": "", "middle_name": "", "family_name": "",
+            "description": "", "gender": "", "birthday": "",
             "birthday_no_year": "", "died": "", "aliases": [], "channels": [], "profiles": [],
             "interests": "", "likes": "", "dislikes": "", "enrichment": None,
             "labels": [scope.default_label_id] if scope.default_label_id else [],
@@ -528,6 +534,9 @@ class WebApp:
             values = {
                 "id": pid,
                 "name": p["name"] or "",
+                "given_name": p.get("given_name") or "",
+                "middle_name": p.get("middle_name") or "",
+                "family_name": p.get("family_name") or "",
                 "description": p["description"] or "",
                 "gender": p.get("gender") or "",
                 # get_person shows a birthday without a year as `--MM-DD`. The form has a
@@ -597,7 +606,9 @@ class WebApp:
                 "sources": [s.strip() for s in sources.splitlines() if s.strip()],
             }
         return {
-            "name": text("name"), "description": text("description"), "gender": text("gender"),
+            "name": text("name"), "given_name": text("given_name"),
+            "middle_name": text("middle_name"), "family_name": text("family_name"),
+            "description": text("description"), "gender": text("gender"),
             "birthday": text("birthday"), "birthday_no_year": text("birthday_no_year"),
             "died": text("died"), "aliases": aliases, "channels": channels, "profiles": profiles,
             "interests": items("interests"), "likes": items("likes"),
@@ -619,7 +630,9 @@ class WebApp:
         death = service.died_changes(v["died"]) if v["died"] else {"death_date": None, "died": None}
         if pid is None:
             pid = service.create_person(
-                conn, scope, name=v["name"], description=v["description"],
+                conn, scope, name=v["name"], given_name=v["given_name"],
+                middle_name=v["middle_name"], family_name=v["family_name"],
+                description=v["description"],
                 gender=v["gender"] or None, birthday=birthday,
                 birthday_no_year=v["birthday_no_year"] or None, labels=v["labels"],
                 death_date=death["death_date"], died=death["died"],
@@ -628,7 +641,9 @@ class WebApp:
             )["person"]["id"]  # fmt: skip
         else:
             changes: dict[str, Any] = {
-                "name": v["name"], "description": v["description"],
+                "name": v["name"], "given_name": v["given_name"] or None,
+                "middle_name": v["middle_name"] or None, "family_name": v["family_name"] or None,
+                "description": v["description"],
                 "birthday": birthday, "birthday_no_year": v["birthday_no_year"] or None,
             }  # fmt: skip
             if scope.can_see("gender"):
@@ -683,8 +698,15 @@ class WebApp:
     # --- households ----------------------------------------------------------------------
 
     async def households(self, request: Request) -> Response:
+        label = request.query_params.get("label") or None
+
         def work(conn, scope):
-            return {"template": "households.html", "places": service.list_places(conn, scope)}
+            return {
+                "template": "households.html",
+                "places": service.list_places(conn, scope, label_id=label),
+                "labels": service.list_labels(conn, scope),
+                "label": label,
+            }
 
         return await self.run(request, work)
 
@@ -711,6 +733,7 @@ class WebApp:
             return {
                 "template": "household.html",
                 **data,
+                "labels": service.entity_labels(conn, scope, place_id),
                 "ties": ties,
                 "notes": notes,
                 # The audience selects list the labels the key holds. Each select starts at
@@ -731,6 +754,11 @@ class WebApp:
             place = {"name": "", "address": {}}
             if place_id:
                 place = service.get_place(conn, scope, place_id)["place"]
+                # The form shows the current labels, as the person form does.
+                current = [x["id"] for x in service.entity_labels(conn, scope, place_id)]
+            else:
+                # A new place gets the default label when nothing is checked.
+                current = [scope.default_label_id] if scope.default_label_id else []
             address = dict(place.get("address") or {})
             # The form shows the name of the country. The save turns it back into the code.
             if address.get("country_name"):
@@ -744,8 +772,10 @@ class WebApp:
                 "v": {
                     "name": place["name"] or "",
                     "category": category or "",
+                    "labels": current,
                     **address,
                 },
+                "all_labels": service.list_labels(conn, scope),
                 "categories": service.list_categories(conn),
                 "countries": service.list_countries(conn),
                 "error": None,
@@ -761,30 +791,39 @@ class WebApp:
         address = {
             k: str(form.get(k) or "") for k in ("street", "unit", "postal_code", "city", "country")
         }
+        labels = [str(x) for x in form.getlist("labels") if x]
 
         def work(conn, scope):
             error = None
             new_id = place_id
             place_ctx = {"name": name}
             try:
-                if place_id:
-                    # The edit page opens for households and other places. The save goes to
-                    # the function that fits the category.
-                    data = service.get_place(conn, scope, place_id)
-                    place_ctx = data["place"]
-                    if data["place"].get("category") == "household":
-                        service.update_household(conn, scope, place_id, name, address)
+                # The savepoint keeps the write atomic: a refused label cancels the
+                # change of the name or the address in the same transaction.
+                with conn.transaction():
+                    if place_id:
+                        # The edit page opens for households and other places. The save goes
+                        # to the function that fits the category. The labels always go
+                        # through set_labels, so an edit needs at least one label.
+                        data = service.get_place(conn, scope, place_id)
+                        place_ctx = data["place"]
+                        if data["place"].get("category") == "household":
+                            service.update_household(conn, scope, place_id, name, address)
+                        else:
+                            service.set_place(
+                                conn,
+                                scope,
+                                place_id=place_id,
+                                name=name or None,
+                                category=category,
+                                address=address or None,
+                            )
+                        service.set_labels(conn, scope, place_id, labels)
                     else:
-                        service.set_place(
-                            conn,
-                            scope,
-                            place_id=place_id,
-                            name=name or None,
-                            category=category,
-                            address=address or None,
-                        )
-                else:
-                    new_id = service.create_household(conn, scope, name, address)["place"]["id"]
+                        new_id = service.create_household(conn, scope, name, address)["place"]["id"]
+                        # A form without a checked box keeps the default label.
+                        if labels:
+                            service.set_labels(conn, scope, new_id, labels)
             except StoreError as exc:
                 error = exc
             if error:
@@ -792,7 +831,8 @@ class WebApp:
                     request, "household_form.html", status=400, scope=scope, error=error,
                     place_id=place_id, place=place_ctx,
                     is_household=place_ctx.get("category") == "household" or place_id is None,
-                    v={"name": name, "category": category, **address},
+                    v={"name": name, "category": category, "labels": labels, **address},
+                    all_labels=service.list_labels(conn, scope),
                     categories=service.list_categories(conn),
                     countries=service.list_countries(conn),
                 )  # fmt: skip
@@ -823,17 +863,29 @@ class WebApp:
     # --- projects ------------------------------------------------------------------------
 
     async def projects(self, request: Request) -> Response:
+        label = request.query_params.get("label") or None
+
         def work(conn, scope):
             return {
                 "template": "projects.html",
-                "projects": service.list_projects(conn, scope),
+                "projects": service.list_projects(conn, scope, label_id=label),
+                "labels": service.list_labels(conn, scope),
+                "label": label,
             }
 
         return await self.run(request, work)
 
     @staticmethod
-    def _blank_project() -> dict:
-        return {"id": None, "name": "", "description": "", "status": "active", "links": []}
+    def _blank_project(scope: Scope) -> dict:
+        return {
+            "id": None,
+            "name": "",
+            "description": "",
+            "status": "active",
+            "links": [],
+            # A new project gets the default label when nothing is checked.
+            "labels": [scope.default_label_id] if scope.default_label_id else [],
+        }
 
     def _project_context(self, conn, scope, values: dict) -> dict:
         return {
@@ -841,12 +893,13 @@ class WebApp:
             "v": values,
             "blank_links": BLANK_PROFILES,
             "statuses": ["active", "paused", "ended"],
+            "all_labels": service.list_labels(conn, scope),
             "error": None,
         }
 
     async def project_new(self, request: Request) -> Response:
         def work(conn, scope):
-            return self._project_context(conn, scope, self._blank_project())
+            return self._project_context(conn, scope, self._blank_project(scope))
 
         return await self.run(request, work)
 
@@ -862,6 +915,8 @@ class WebApp:
                 "description": p.get("description") or "",
                 "status": p.get("status") or "active",
                 "links": p.get("links") or [],
+                # The form shows the current labels, as the person form does.
+                "labels": [x["id"] for x in service.entity_labels(conn, scope, pid)],
             }
             return self._project_context(conn, scope, values)
 
@@ -876,6 +931,7 @@ class WebApp:
             return {
                 "template": "project.html",
                 **data,
+                "labels": service.entity_labels(conn, scope, pid),
                 "people": people,
                 "roles": _role_words(conn, scope),
             }
@@ -897,6 +953,7 @@ class WebApp:
             "description": text("description"),
             "status": text("status") or "active",
             "links": [lk for lk in links if lk["site"] or lk["url"]],
+            "labels": [str(x) for x in form.getlist("labels") if x],
         }
 
     def _post_project(self, pid_from_path: bool) -> Callable:
@@ -920,6 +977,11 @@ class WebApp:
                             status=v["status"],
                             links=links,
                         )
+                        new_id = out["project"]["id"]
+                        # An edit always sets the labels, so it needs at least one. A new
+                        # project without a checked box keeps the default label.
+                        if pid or v["labels"]:
+                            service.set_labels(conn, scope, new_id, v["labels"])
                 except StoreError as exc:
                     ctx = self._project_context(conn, scope, {**v, "id": pid})
                     ctx["error"] = exc
@@ -990,6 +1052,21 @@ class WebApp:
 
         return await self.run(request, work)
 
+    async def note_done(self, request: Request) -> Response:
+        """The Done button of a follow-up (the follow-up plan, section 10): a new note
+        with the text `Done.` closes the follow-up. The closing note gets the label of
+        the follow-up, as the service gives it when the call gives no audience."""
+        note_id = request.path_params["nid"]
+        form = request.state.form
+        back = _safe_next(form.get("next"), "/")
+
+        def work(conn, scope):
+            with conn.transaction():
+                service.add_note(conn, scope, "Done.", closes=note_id)
+            return RedirectResponse(f"{back}?done=follow_up_done", status_code=303)
+
+        return await self.run(request, work)
+
     async def person_note_add(self, request: Request) -> Response:
         pid = request.path_params["pid"]
         form = request.state.form
@@ -1003,6 +1080,9 @@ class WebApp:
                     date=_date(form.get("date")),
                     linked_ids=[pid],
                     audience=str(form.get("audience") or "").strip() or None,
+                    # An empty field makes a normal note; a date makes a follow-up
+                    # (the follow-up plan, section 10).
+                    due=_date(form.get("due")),
                 )
             return RedirectResponse(f"/people/{pid}?done=note_added", status_code=303)
 
@@ -1138,6 +1218,150 @@ class WebApp:
 
         return await self.run(request, work)
 
+    async def person_vcard(self, request: Request) -> Response:
+        """The vCard export of one person (docs/vcard.md, "Export on request").
+
+        The export is a read: a key without write rights can export a person it sees.
+        The card holds only the field groups the key sees, as `get_person` gives them.
+        """
+        pid = request.path_params["pid"]
+
+        def work(conn, scope):
+            data = service.get_person(conn, scope, pid, ["relations", "household", "channels"])
+            if data["person"].get("forgotten"):
+                # The GDPR placeholder has no data to export.
+                raise not_found()
+            text = vcard.render_card(data)
+            name = data["person"].get("name") or "person"
+            # The safe name is the plain filename. The real name goes in filename*
+            # (RFC 6266), so a name without Latin letters keeps its name in the dialog.
+            safe = re.sub(r"[^A-Za-z0-9_-]+", "_", name)
+            if not re.search(r"[A-Za-z0-9]", safe):
+                # A name without Latin letters gives no letter or digit, so no usable name.
+                safe = "person"
+            return Response(
+                text.encode("utf-8"),
+                media_type="text/vcard",
+                headers={
+                    "Content-Disposition": (
+                        f'attachment; filename="{safe}.vcf"; '
+                        f"filename*=UTF-8''{quote(name + '.vcf', safe='')}"
+                    )
+                },
+            )
+
+        return await self.run(request, work)
+
+    async def vcard_page(self, request: Request) -> Response:
+        """The page that exports more than one person into one .vcf file."""
+        q = request.query_params.get("q", "").strip()
+        label = request.query_params.get("label") or None
+        page = (
+            max(int(request.query_params.get("page", "1") or 1), 1)
+            if (request.query_params.get("page", "1") or "1").isdigit()
+            else 1
+        )
+
+        def work(conn, scope):
+            found = service.list_people(
+                conn, scope, query=q or None, label_id=label,
+                offset=(page - 1) * PAGE_SIZE, limit=PAGE_SIZE,
+            )  # fmt: skip
+            return {
+                "template": "vcard_export.html",
+                "cap": VEXPORT_CAP,
+                "people": found["people"],
+                "total": found["total"],
+                "labels": service.list_labels(conn, scope),
+                "q": q,
+                "label": label,
+                "page": page,
+                "pages": max((found["total"] + PAGE_SIZE - 1) // PAGE_SIZE, 1),
+            }
+
+        return await self.run(request, work)
+
+    async def vcard_export(self, request: Request) -> Response:
+        """The multi export, the POST form of /vcard (docs/vcard.md, "Export on request").
+
+        The export is a read: a key without write rights can export the people it sees.
+        Each card holds only the field groups the key sees. A person the key cannot see,
+        and a forgotten person, are skipped, and the file holds no sign of them.
+        """
+        form = request.state.form
+        q = str(form.get("q") or "").strip()
+        label = str(form.get("label") or "") or None
+        export_all = form.get("all") == "1"
+
+        def work(conn, scope):
+            def again(error: StoreError) -> dict:
+                # The page again, with the message and the current search. No file.
+                found = service.list_people(
+                    conn, scope, query=q or None, label_id=label,
+                    limit=PAGE_SIZE,
+                )  # fmt: skip
+                return {
+                    "template": "vcard_export.html",
+                    "cap": VEXPORT_CAP,
+                    "error": error,
+                    "people": found["people"],
+                    "total": found["total"],
+                    "labels": service.list_labels(conn, scope),
+                    "q": q,
+                    "label": label,
+                    "page": 1,
+                    "pages": max((found["total"] + PAGE_SIZE - 1) // PAGE_SIZE, 1),
+                }  # fmt: skip
+
+            if export_all:
+                found = service.list_people(
+                    conn, scope, query=q or None, label_id=label,
+                    limit=VEXPORT_CAP,
+                )  # fmt: skip
+                if found["total"] > VEXPORT_CAP:
+                    # The file is never cut at the cap. The export refuses with a message.
+                    message = (
+                        "Narrow the search or the label: "
+                        f"{found['total']} matches, the limit is {VEXPORT_CAP}"
+                    )
+                    return again(invalid(message))
+                ids = [p["id"] for p in found["people"]]
+            else:
+                ids = list(dict.fromkeys(x for x in form.getlist("people") if x))
+                if not ids:
+                    # No empty file: the page shows again with a message.
+                    return again(
+                        invalid("No rows checked. Mark the people, or export all matches.")
+                    )
+                if len(ids) > VEXPORT_CAP:
+                    # The page shows one page of rows, but a form can send more IDs.
+                    # The same cap as "Export all matches" holds.
+                    return again(invalid(f"Too many rows: {len(ids)}, the limit is {VEXPORT_CAP}."))
+            cards: list[str] = []
+            for pid in ids:
+                try:
+                    data = service.get_person(
+                        conn, scope, pid, ["relations", "household", "channels"]
+                    )
+                except StoreError:
+                    # A person the key cannot see is skipped. The file holds no sign of it.
+                    continue
+                if data["person"].get("forgotten"):
+                    # The GDPR placeholder has no data to export.
+                    continue
+                cards.append(vcard.render_card(data))
+            if not cards:
+                return again(invalid("No people to export among the chosen rows."))
+            # The file name holds the day of the store (docs/plans/done/vcard-export-plan.md).
+            name = f"kenweave-export-{periods.today():%Y%m%d}.vcf"
+            return Response(
+                vcard.render_cards(cards).encode("utf-8"),
+                media_type="text/vcard",
+                headers={"Content-Disposition": f'attachment; filename="{name}"'},
+            )
+
+        return await self.run(request, work)
+
     # --- merge ---------------------------------------------------------------------------
 
     def _merge_context(self, conn, scope, keep: str | None, gone: str | None) -> dict:
@@ -1172,7 +1396,16 @@ class WebApp:
         gone = str(form.get("merge_id") or "")
         resolve = {
             field: str(form.get(f"resolve_{field}"))
-            for field in ("name", "gender", "birthday", "description", "relations")
+            for field in (
+                "name",
+                "given_name",
+                "middle_name",
+                "family_name",
+                "gender",
+                "birthday",
+                "description",
+                "relations",
+            )
             if form.get(f"resolve_{field}")
         }
         back = _safe_next(form.get("next"), f"/people/{keep}")
@@ -1232,7 +1465,10 @@ class WebApp:
                     "postal_code": "",
                     "city": "",
                     "country": "",
+                    # A new place gets the default label when nothing is checked.
+                    "labels": [scope.default_label_id] if scope.default_label_id else [],
                 },
+                "all_labels": service.list_labels(conn, scope),
                 "categories": service.list_categories(conn),
                 "countries": service.list_countries(conn),
                 "error": None,
@@ -1247,6 +1483,7 @@ class WebApp:
         address = {
             k: str(form.get(k) or "") for k in ("street", "unit", "postal_code", "city", "country")
         }
+        labels = [str(x) for x in form.getlist("labels") if x]
 
         def work(conn, scope):
             try:
@@ -1258,6 +1495,9 @@ class WebApp:
                         category=category,
                         address=address or None,
                     )["place"]["id"]
+                    # A form without a checked box keeps the default label.
+                    if labels:
+                        service.set_labels(conn, scope, new_id, labels)
             except StoreError as exc:
                 return self.render(
                     request,
@@ -1265,7 +1505,8 @@ class WebApp:
                     status=400,
                     scope=scope,
                     error=exc,
-                    v={"category": category, "name": name, **address},
+                    v={"category": category, "name": name, "labels": labels, **address},
+                    all_labels=service.list_labels(conn, scope),
                     categories=service.list_categories(conn),
                     countries=service.list_countries(conn),
                 )
@@ -2458,6 +2699,9 @@ def build_ui_app(
         Route("/people/{pid}/delete", web.person_delete_page),
         Route("/people/{pid}/forget", web.person_forget_page),
         Route("/people/{pid}/export", web.person_export),
+        Route("/people/{pid}/vcard", web.person_vcard),
+        Route("/vcard", web.vcard_page),
+        Route("/vcard", post(web.vcard_export), methods=["POST"]),
         Route("/people/{pid}/edit", web.person_edit),
         Route("/people/{pid}/edit", post(web._post_person(True)), methods=["POST"]),
         Route("/households", web.households),
@@ -2479,6 +2723,7 @@ def build_ui_app(
         Route("/relations/{rid}/edit", post(web.relation_edit_save), methods=["POST"]),
         Route("/notes/{nid}/delete", post(web.note_delete), methods=["POST"]),
         Route("/notes/{nid}/audience", post(web.note_audience), methods=["POST"]),
+        Route("/notes/{nid}/done", post(web.note_done), methods=["POST"]),
         Route("/people/{pid}/notes", post(web.person_note_add), methods=["POST"]),
         Route("/households/{hid}/notes", post(web.place_note_add), methods=["POST"]),
         Route("/relations/{rid}/delete", post(web.relation_delete), methods=["POST"]),

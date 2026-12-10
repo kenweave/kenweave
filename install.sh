@@ -33,7 +33,17 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.1.0"
+RELEASE_TAG="v0.2.0-rc1"
+
+# The standard input of the two `docker compose run` calls. docker compose run keeps
+# stdin open, also with -T. When a script runs install.sh (for example a here
+# document over ssh), the run would read the rest of that script, and the commands
+# after install.sh would not run. Without a terminal, the runs get /dev/null: init
+# asks nothing then, and takes its defaults. With a terminal, init can ask its
+# questions. The script does not redirect its own stdin, because bash reads the
+# script from stdin in `curl | bash`.
+RUN_STDIN=/dev/stdin
+[ -t 0 ] || RUN_STDIN=/dev/null
 
 DIR="$HOME/kenweave"
 IMAGE=""
@@ -232,6 +242,10 @@ if [ "$FINISH" = 0 ]; then
   # the file next to the script (a checkout), and the download of the release.
   # The script of a release holds its own tag (the export writes it), so the
   # downloaded script takes the file of its own release. KENWEAVE_TAG is an override.
+  # The download takes the file from the release of the tag, so GitHub counts the
+  # download. A release without files (up to v0.1.0) gives the raw URL of the tag.
+  # A count must never stop an install: the raw URL is the fallback, and both
+  # failures give the same error as before.
   COMPOSE_IN="$DIR/docker-compose.yaml"
   if [ -n "$COMPOSE" ]; then
     [ -f "$COMPOSE" ] || fail "the Compose file $COMPOSE is missing."
@@ -244,8 +258,16 @@ if [ "$FINISH" = 0 ]; then
       TAG="${KENWEAVE_TAG:-$RELEASE_TAG}"
       [ -n "$TAG" ] ||
         fail "the Compose file of the release is not available. Use --compose <file> (the file docker-compose.install.yml of a checkout of the repo), or set KENWEAVE_TAG to the tag of the release."
-      curl -fsSL "https://raw.githubusercontent.com/kenweave/kenweave/$TAG/docker-compose.install.yml" -o "$COMPOSE_IN" ||
-        fail "the download of the Compose file from the tag $TAG failed."
+      release_url="https://github.com/kenweave/kenweave/releases/download/$TAG/docker-compose.install.yml"
+      raw_url="https://raw.githubusercontent.com/kenweave/kenweave/$TAG/docker-compose.install.yml"
+      if ! curl -fsSL "$release_url" -o "$COMPOSE_IN"; then
+        rm -f -- "$COMPOSE_IN"
+        echo "The release of the tag $TAG has no file. The script downloads the Compose file from the raw URL of the tag."
+        if ! curl -fsSL "$raw_url" -o "$COMPOSE_IN"; then
+          rm -f -- "$COMPOSE_IN"
+          fail "the download of the Compose file from the tag $TAG failed."
+        fi
+      fi
     fi
   fi
 
@@ -263,7 +285,7 @@ if [ "$FINISH" = 0 ]; then
   [ "$NO_DB" = 1 ] && init_args+=(--no-db)
   "${COMPOSE_CMD[@]}" -p kenweave -f "$COMPOSE_IN" run --quiet-pull --no-deps --rm \
     --user "$(id -u):$(id -g)" -v "$DIR:/work" store \
-    kenweave init --phase 1 --dir /work ${init_args[@]+"${init_args[@]}"}
+    kenweave init --phase 1 --dir /work ${init_args[@]+"${init_args[@]}"} <"$RUN_STDIN"
   if [ -n "$IMAGE" ]; then
     printf '\n# The image of the store, set by install.sh --image.\nKENWEAVE_IMAGE=%s\n' "$IMAGE" >> "$DIR/.env"
   fi
@@ -395,7 +417,7 @@ finish_args=()
 [ "$FINISH" = 1 ] && finish_args+=(--force)
 "${COMPOSE_CMD[@]}" -p kenweave -f "$COMPOSE_IN" run --quiet-pull --no-deps --rm \
   --user "$(id -u):$(id -g)" -v "$DIR:/work" store \
-  kenweave init --phase 2 --dir /work ${INIT_ARGS[@]+"${INIT_ARGS[@]}"} ${finish_args[@]+"${finish_args[@]}"}
+  kenweave init --phase 2 --dir /work ${INIT_ARGS[@]+"${INIT_ARGS[@]}"} ${finish_args[@]+"${finish_args[@]}"} <"$RUN_STDIN"
 
 # 9. Start the stack and wait until /health answers.
 # The db container shows "Recreate" in this up. That is harmless: phase 2 wrote

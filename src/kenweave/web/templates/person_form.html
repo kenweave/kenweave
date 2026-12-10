@@ -15,6 +15,15 @@
   <input class="input" id="name" name="name" value="{{ v.name }}" autofocus dir="auto">
   <label for="description">Description (for a person without a name)</label>
   <input class="input" id="description" name="description" value="{{ v.description }}" dir="auto">
+  <details>
+    <summary>Name parts</summary>
+    <p class="muted small">The parts of the name, for example the given name, the middle name and the family name. A person without a name gets the name from the given, middle and family name.</p>
+    <div class="row">
+      <div><label for="given_name">Given name</label><input class="input" id="given_name" name="given_name" value="{{ v.given_name }}" dir="auto"></div>
+      <div><label for="middle_name">Middle name</label><input class="input" id="middle_name" name="middle_name" value="{{ v.middle_name }}" dir="auto"></div>
+      <div><label for="family_name">Family name</label><input class="input" id="family_name" name="family_name" value="{{ v.family_name }}" dir="auto"></div>
+    </div>
+  </details>
   <div class="row">
     {% if 'gender' in scope.fields %}
     <div><label for="gender">Gender</label>

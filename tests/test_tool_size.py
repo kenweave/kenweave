@@ -26,7 +26,11 @@ from kenweave.server import build_server
 # The key-kind step (parts 3 and 4) adds the `requester` and `requester_proof` inputs on
 # the ten write tools and the new `review_action` tool, 5,078 bytes more (69,270 to
 # 74,348), and raises the goal from 68 to 73 KB, rounded up to the next KB.
-WHOLE_LIMIT = 73 * 1024
+# The follow-up plan adds the `due` and `closes` inputs of add_note, the note field of
+# the items of review_due, the due field of the note and the follow_ups field of
+# get_person, get_project and search_notes, 3,445 bytes more (74,348 to 77,793), and
+# raises the goal from 73 to 77 KB, rounded up to the next KB.
+WHOLE_LIMIT = 77 * 1024
 # Raised from 29 to 32 KB in the GDPR step 2: the same inputs add 2,847 bytes to the
 # descriptions and inputs (29,492 to 32,339). The earlier raise (28 to 29 KB, v0.23.0)
 # was the skill and location filters of find_person and the skills and location fields of
@@ -38,7 +42,10 @@ WHOLE_LIMIT = 73 * 1024
 # up to the next KB.
 # Raised from 34 to 38 KB in the key-kind step: the same inputs add 3,887 bytes to the
 # descriptions and inputs (34,179 to 38,066), rounded up to the next KB.
-DESC_AND_INPUT_LIMIT = 38 * 1024
+# Raised from 38 to 39 KB in the follow-up plan: the descriptions of add_note and
+# review_due and the new inputs add 939 bytes (38,066 to 39,005), rounded up to the next
+# KB.
+DESC_AND_INPUT_LIMIT = 39 * 1024
 # The 89-byte pattern that every ID field had before v0.21.0 (X9).
 UUID_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 

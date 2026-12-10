@@ -24,6 +24,10 @@ class Card:
     version: str = ""
     uid: str | None = None
     name: str | None = None
+    # The parts of the N line: the family name, the given name and the middle name.
+    family_name: str | None = None
+    given_name: str | None = None
+    middle_name: str | None = None
     nicknames: list[str] = field(default_factory=list)
     birthday: dt.date | None = None
     birthday_no_year: str | None = None
@@ -47,6 +51,7 @@ class _Line:
     name: str
     params: dict[str, list[str]]
     value: str
+    group: str = ""
 
 
 def decode(data: bytes) -> str:
@@ -113,7 +118,14 @@ def _parse_line(raw: str) -> _Line | None:
         return None
     head, value = head_value
     pieces = _split_unquoted(head, ";")
-    name = pieces[0].split(".")[-1].strip().upper()  # drop a group such as "item1."
+    first = pieces[0].strip()
+    # A line can carry a group such as "item1.". The name drops it, the group is the
+    # part before the dot.
+    if "." in first:
+        group, name = first.split(".", 1)
+    else:
+        group, name = "", first
+    name = name.strip().upper()
     params: dict[str, list[str]] = {}
     for piece in pieces[1:]:
         key, sep, val = piece.partition("=")
@@ -122,7 +134,7 @@ def _parse_line(raw: str) -> _Line | None:
             key, val = "TYPE", key
         values = [v.strip().strip('"').lower() for v in _split_unquoted(val, ",")]
         params.setdefault(key.strip().upper(), []).extend(values)
-    return _Line(name, params, value)
+    return _Line(name, params, value, group.strip())
 
 
 _ESCAPES = {"n": "\n", "N": "\n", ",": ",", ";": ";", "\\": "\\"}
@@ -171,6 +183,21 @@ def _read_card(raw_lines: list[str]) -> Card:
     ignored: set[str] = set()
     preferred_seen = False
     addresses: list[tuple[dict, list[str]]] = []
+    # The profile link of a phone is `itemN.URL`, with the site in `itemN.X-ABLABEL`
+    # (docs/vcard.md). A first pass pairs the label with the URL of the same group.
+    profile_sites: dict[str, str] = {}
+    profile_groups: set[str] = set()
+    for ln in lines:
+        if ln.name == "X-ABLABEL" and ln.group:
+            site = _unescape(ln.value).strip()
+            # The Apple label of the home page, for example `_$!<HomePage>!$_`, has no site.
+            if site and not re.fullmatch(r"_\$!<.+>!\$_", site):
+                profile_sites.setdefault(ln.group, site)
+        elif ln.name == "URL" and ln.group:
+            # The URL can be escaped (for example `http\://…`, as the iPhone writes it).
+            url = _unescape(ln.value).strip()
+            if url.startswith(("http://", "https://")):
+                profile_groups.add(ln.group)
     for ln in lines:
         types = ln.params.get("TYPE", [])
         if ln.name == "KIND" and ln.value.strip().lower() in ("org", "group", "location"):
@@ -202,6 +229,17 @@ def _read_card(raw_lines: list[str]) -> Card:
             _add_channel(card, kind, value, pref)
         elif ln.name == "X-SOCIALPROFILE":
             _read_social(card, ln, ignored)
+        elif ln.name == "URL":
+            url = _unescape(ln.value).strip()
+            if ln.group and ln.group in profile_groups and len(url) <= 2000:
+                card.profiles.append({"site": profile_sites.get(ln.group, "website"), "url": url})
+            else:
+                ignored.add("URL")
+        elif ln.name == "X-ABLABEL":
+            # The label of a profile link is read with the link. A label without a link
+            # is not read, as before.
+            if ln.group not in profile_groups:
+                ignored.add("X-ABLABEL")
         elif ln.name == "ADR":
             parts = (_split_escaped(ln.value, ";") + [""] * 7)[:7]
             _pobox, ext, street, city, _region, code, country = parts
@@ -238,6 +276,12 @@ def _read_card(raw_lines: list[str]) -> Card:
     if card.error:
         return card
     _check_death(card, ignored)
+    if n_parts:
+        # The N line holds the family name, the given name and the middle name (part 1 to
+        # part 3). An escaped ";" stays in its part, as the reader splits on it.
+        card.family_name = n_parts[0] or None
+        card.given_name = (n_parts[1] or None) if len(n_parts) > 1 else None
+        card.middle_name = (n_parts[2] or None) if len(n_parts) > 2 else None
     card.name = fn or _name_from_n(n_parts)
     if not card.name:
         card.error = "The card has no name."
@@ -353,3 +397,155 @@ def _check_death(card: Card, ignored: set[str]) -> None:
     if bad:
         card.death_date = card.death_year = None
         ignored.add("DEATHDATE (not valid)")
+
+
+# --- the writer ---------------------------------------------------------------------------
+
+
+def _escape(text: str) -> str:
+    """Escape the text of a vCard line: the backslash, the comma, the semicolon, the newline."""
+    return text.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\n", "\\n")
+
+
+def _fold_line(line: str) -> str:
+    """Fold a line at 75 octets (RFC 2426 and RFC 6350).
+
+    The fold goes at an octet boundary, never inside a UTF-8 sequence. A continuation
+    line starts with a space, which counts as one octet of the 75. The line ends and
+    the fold are CRLF, as RFC 2426, section 3.2.
+    """
+    raw = line.encode("utf-8")
+    if len(raw) <= 75:
+        return line
+    parts: list[str] = []
+    start, limit = 0, 75
+    while start < len(raw):
+        end = min(start + limit, len(raw))
+        while end < len(raw) and (raw[end] & 0xC0) == 0x80:
+            end -= 1
+        parts.append(raw[start:end].decode("utf-8"))
+        start, limit = end, 74
+    return "\r\n ".join(parts)
+
+
+def _name_line(name: str) -> str:
+    """The N line for a person without name parts, which vCard 3.0 requires (RFC 2426).
+
+    The writer splits the name at the first space: the first word is the given name, the
+    rest is the family name. "Jan de Vries" gives "Jan" and "de Vries", so the family
+    name keeps its "de". A name of one word is the given name only. The phone builds the
+    name that it shows from N. Without N, the iPhone shows the nickname. The reader takes
+    the name from FN, so the split does not change an import.
+    """
+    given, _, family = name.strip().partition(" ")
+    return f"N:{_escape(family.strip())};{_escape(given)};;;"
+
+
+def render_card(data: dict) -> str:
+    """One person, the output of `service.get_person`, as one vCard 3.0 card.
+
+    The writer reads only what the answer holds, so a field group that the key cannot
+    see is absent from the card (docs/vcard.md, "Export on request"). It does no
+    database access, so a later MCP tool can use it too.
+    """
+    person = data["person"]
+    lines = ["BEGIN:VCARD", "VERSION:3.0", "PRODID:-//Kenweave//EN"]
+    props = person.get("properties") or {}
+    lines.append(f"UID:{props.get('vcard_uid') or person['id']}")
+    if person.get("name"):
+        lines.append(f"FN:{_escape(person['name'])}")
+        # The N line from the parts when one of them is set, else the split of the name
+        # at the first space, as before (docs/vcard.md).
+        if person.get("given_name") or person.get("middle_name") or person.get("family_name"):
+            lines.append(
+                "N:"
+                + _escape(person.get("family_name") or "")
+                + ";"
+                + _escape(person.get("given_name") or "")
+                + ";"
+                + _escape(person.get("middle_name") or "")
+                + ";;"
+            )
+        else:
+            lines.append(_name_line(person["name"]))
+    nicknames = [
+        a["name"] for a in person.get("aliases") or [] if a.get("kind") in ("nickname", "alias")
+    ]
+    if nicknames:
+        lines.append("NICKNAME:" + ",".join(_escape(n) for n in nicknames))
+    bday = person.get("birthday")
+    if bday:
+        if bday.startswith("--"):
+            # The Apple form: the placeholder year makes the phone show no age.
+            lines.append(f"BDAY;X-APPLE-OMIT-YEAR=1604:1604-{bday[2:4]}-{bday[5:7]}")
+        else:
+            lines.append(f"BDAY:{bday.replace('-', '')}")
+    died = person.get("died")
+    if died and died != "unknown":
+        # The value `unknown` has no form in vCard 3.0, so it does not go out (docs/vcard.md).
+        lines.append(f"DEATHDATE:{died.replace('-', '')}")
+    for c in data.get("channels") or []:
+        pref = ";TYPE=PREF" if c.get("preferred") else ""
+        if c["kind"] == "phone":
+            lines.append(f"TEL{pref}:{_escape(c['value'])}")
+        elif c["kind"] == "mail":
+            lines.append(f"EMAIL{pref}:{_escape(c['value'])}")
+        elif c["kind"] == "whatsapp":
+            # A phone number the phone can call, marked as whatsapp (docs/vcard.md).
+            types = "whatsapp,pref" if c.get("preferred") else "whatsapp"
+            lines.append(f"TEL;TYPE={types}:{_escape(c['value'])}")
+        elif c["kind"] == "telegram":
+            # The form the iPhone writes: the type, the user, and the link as value.
+            lines.append(
+                f"X-SOCIALPROFILE;TYPE=telegram;x-user={_escape(c['value'])}:https://t.me/{c['value']}"
+            )
+    # The address of the current household only. An old household is an old address.
+    households = [h for h in data.get("households") or [] if h.get("current") and h.get("address")]
+    if households:
+        a = households[0]["address"]
+        # The name of the country (the English label), else the ISO code (docs/vcard.md).
+        country = a.get("country_name") or a.get("country") or ""
+        parts = [
+            "",  # the post box
+            a.get("unit") or "",
+            a.get("street") or "",
+            a.get("city") or "",
+            "",  # the region
+            a.get("postal_code") or "",
+            country,
+        ]
+        while len(parts) > 1 and not parts[-1]:
+            parts.pop()
+        lines.append("ADR;TYPE=HOME:" + ";".join(_escape(p) for p in parts))
+    i = 0
+    for pr in props.get("profiles") or []:
+        url = (pr.get("url") or "").strip()
+        if not url:
+            # A profile without a link cannot go out.
+            continue
+        i += 1
+        lines.append(f"item{i}.X-ABLABEL:{_escape(pr.get('site') or 'website')}")
+        lines.append(f"item{i}.URL:{url}")
+    # ORG and TITLE from the current member_of link to a place with the category company.
+    for r in data.get("relations") or []:
+        if (
+            r.get("predicate") == "member_of"
+            and r.get("current")
+            and (r.get("other") or {}).get("type") == "place"
+            and r.get("category") == "company"
+        ):
+            other = r.get("other") or {}
+            org = other.get("name") or other.get("description") or ""
+            if org:
+                lines.append(f"ORG:{_escape(org)}")
+            if r.get("role"):
+                lines.append(f"TITLE:{_escape(r['role'])}")
+            break
+    lines.append("END:VCARD")
+    # Every line is folded in one place. The line ends are CRLF (RFC 2426, section 3.2).
+    return "\r\n".join(_fold_line(ln) for ln in lines) + "\r\n"
+
+
+def render_cards(cards: list[str]) -> str:
+    """Join the cards into one file, with a blank line between them."""
+    return "\r\n".join(cards)

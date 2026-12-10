@@ -54,8 +54,8 @@ def _ref_for(scope: Scope, row: Row) -> dict[str, Any]:
 
 _ENTITY_COLS = (
     "e.id, e.type, e.display_name AS name, e.properties ->> 'description' AS description,"
-    " e.gender, e.birthday, e.death_date, e.properties, e.forgotten, e.contacted_on AS contact,"
-    " e.created_at"
+    " e.gender, e.birthday, e.death_date, e.given_name, e.middle_name, e.family_name,"
+    " e.properties, e.forgotten, e.contacted_on AS contact, e.created_at"
 )
 
 
@@ -160,6 +160,9 @@ def _new_entity(
     properties: dict | None = None,
     labels: list[str] | None = None,
     death_date: dt.date | None = None,
+    given_name: str | None = None,
+    middle_name: str | None = None,
+    family_name: str | None = None,
 ) -> str:
     """Make an entity and write the audit row.
 
@@ -174,10 +177,12 @@ def _new_entity(
         props["description"] = description
     row = conn.execute(
         "INSERT INTO entities"
-        " (type, display_name, gender, birthday, death_date, properties, created_by)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (type_, name, gender, birthday, death_date, Jsonb(props), scope.key_id),
-    ).fetchone()
+        " (type, display_name, gender, birthday, death_date, given_name, middle_name,"
+        " family_name, properties, created_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (type_, name, gender, birthday, death_date, given_name, middle_name, family_name,
+         Jsonb(props), scope.key_id),
+    ).fetchone()  # fmt: skip
     assert row is not None
     entity_id = str(row["id"])
     _add_labels(conn, entity_id, labels)
@@ -194,6 +199,15 @@ def _new_entity(
             "name": name,
             "description": description,
             "gender": gender,
+            **(
+                {}
+                if not (given_name or middle_name or family_name)
+                else {
+                    "given_name": given_name,
+                    "middle_name": middle_name,
+                    "family_name": family_name,
+                }
+            ),
             **({"birthday": birthday} if birthday else {}),
             **({"death_date": death_date} if death_date else {}),
             **({"properties": properties} if properties else {}),
@@ -1215,7 +1229,9 @@ def _last_contact(
     """The day of the last contact of get_person (the GDPR plan, part 4).
 
     The store computes it as the latest of the day the bot set with contacted_on, the date
-    of an event the person attends, and the date of a note with the person as source. Only
+    of an event the person attends, and the date of a note with the person as source. A
+    note with a due date is a follow-up: it says what the user will do, so it is not a
+    contact and it does not count (the follow-up plan). Only
     the events and the notes the key can see count: an event or a note the key cannot see
     must not move the day. The store counts only days up to today: a planned event or a
     note with a future date does not move the day, so a future date never blocks the review
@@ -1243,11 +1259,215 @@ def _last_contact(
             f"WITH {VISIBLE_CTE}"  # noqa: S608
             " SELECT n.date::text AS day FROM notes n"
             " JOIN vis ON vis.id = n.entity_id"
-            " WHERE n.source_id = %(p)s::uuid",
+            " WHERE n.source_id = %(p)s::uuid AND n.due_on IS NULL",
             _params(scope, p=person_id),
         ).fetchall()
         days.extend(r["day"] for r in rows if r["day"] and r["day"] <= today)
     return max(days) if days else None
+
+
+def _follow_up_of(conn, scope, closes: str) -> tuple[dict, dict]:
+    """The visible follow-up of a `closes` call, and its note row (the follow-up plan).
+
+    The checks, in the order of the plan:
+      1. The value holds no valid UUID: `not_found`.
+      2. The entity does not exist, is hidden or is not a note: `not_found`.
+      3. The note has no due date: `invalid_input`.
+      4. The follow-up is already closed: `invalid_input`. The text names the day of the
+         closing note only if the key reads the closing note (the leak rule).
+    """
+    if not _is_uuid(closes):
+        raise not_found()
+    found = _visible_entities(conn, scope, [closes])
+    if closes not in found or found[closes]["type"] != "note":
+        raise not_found()
+    row = conn.execute(
+        "SELECT due_on, closed_by FROM notes WHERE entity_id = %s", (closes,)
+    ).fetchone()
+    assert row is not None
+    if row["due_on"] is None:
+        raise invalid(
+            "The note with this ID has no due date. Use 'closes' only for a note with a due date."
+        )
+    if row["closed_by"] is not None:
+        closing_id = str(row["closed_by"])
+        closing = _visible_entities(conn, scope, [closing_id])
+        if closing_id in closing:
+            date = conn.execute("SELECT date FROM notes WHERE entity_id = %s", (closing_id,))
+            day = date.fetchone()["date"]
+            raise invalid(
+                "This follow-up already has a closing note. Its date is "
+                f"{day.isoformat()}. Do not close it again. To open a new follow-up, "
+                "give 'due' and 'linked_ids', and no 'closes'."
+            )
+        raise invalid(
+            "This follow-up already has a closing note. Do not close it again. "
+            "To open a new follow-up, give 'due' and 'linked_ids', and no 'closes'."
+        )
+    return found[closes], dict(row)
+
+
+def _follow_up_has_person_or_project(conn, scope, closes: str | None, linked: list[str]) -> bool:
+    """Check 6 of the plan: a follow-up needs a person or a project in its final link
+    set. The set is the `linked_ids` of the call, the new people, or the copied links
+    of the follow-up."""
+    types = {i: _type_of(conn, i) for i in linked if i}
+    if any(t in ("person", "project") for t in types.values()):
+        return True
+    if closes is None:
+        return False
+    rows = conn.execute(
+        "SELECT e.type FROM note_links nl JOIN entities e ON e.id = nl.entity_id"
+        " WHERE nl.note_id = %s",
+        (closes,),
+    ).fetchall()
+    return any(r["type"] in ("person", "project") for r in rows)
+
+
+def _type_of(conn: psycopg.Connection, entity_id: str) -> str:
+    row = conn.execute("SELECT type FROM entities WHERE id = %s", (entity_id,)).fetchone()
+    return row["type"] if row else ""
+
+
+def add_note(
+    conn: psycopg.Connection,
+    scope: Scope,
+    text: str,
+    date: dt.date | None = None,
+    source_id: str | None = None,
+    linked_ids: list[str] | None = None,
+    new_people: list[dict] | None = None,
+    audience: str | None = None,
+    source: dict | None = None,
+    due: dt.date | None = None,
+    closes: str | None = None,
+) -> dict:
+    scope.require_write()
+    src = _check_source(conn, source)
+    text = text.strip()
+    if not text:
+        raise invalid("The note text is empty.")
+    linked_ids = list(dict.fromkeys(linked_ids or []))
+    new_people = new_people or []
+    for p in new_people:
+        if not (p.get("name") or p.get("description")):
+            raise invalid(
+                "The new person has no name or description. Give the 'name' or the 'description' "
+                "in 'new_people'."
+            )
+        if p.get("gender") not in (None, "male", "female", "other"):
+            raise invalid("The gender must be male, female or other.")
+    ids = linked_ids + ([source_id] if source_id else [])
+    found = _visible_entities(conn, scope, ids)
+    if any(i not in found for i in ids):
+        raise not_found()
+    _refuse_forgotten(conn, *ids)
+
+    # The follow-up plan: the checks of `closes` and `due`, in the order of the plan.
+    if closes is not None:
+        _follow_up_of(conn, scope, closes)
+    # The copied links of the follow-up, when the call gives no `linked_ids` (the
+    # follow-up plan, section 4). The forgotten check runs on the final link set.
+    copied = []
+    if closes is not None and not linked_ids:
+        copied = [
+            str(r["entity_id"])
+            for r in conn.execute("SELECT entity_id FROM note_links WHERE note_id = %s", (closes,))
+        ]
+    _refuse_forgotten(conn, *copied)
+    note_date = date or periods.today()
+    if due is not None and due < note_date:
+        raise invalid(
+            "The 'due' is before the date of the note. Give a 'due' on or after the "
+            "date of the note."
+        )
+    if (
+        due is not None
+        # Check 6 of the follow-up plan: a new person is always a person, so it
+        # satisfies the check on its own.
+        and not (
+            any(found[i]["type"] in ("person", "project") for i in linked_ids if i in found)
+            or new_people
+        )
+    ):
+        if closes is None or linked_ids:
+            raise invalid("A follow-up needs a person or a project. Add the ID to 'linked_ids'.")
+        # No links of the call: the copy of the follow-up is the final set.
+        if not _follow_up_has_person_or_project(conn, scope, closes, copied):
+            raise invalid("A follow-up needs a person or a project. Add the ID to 'linked_ids'.")
+
+    # The note gets the audience label if the call gives one. With `closes` and no
+    # `audience`, it gets the label of the follow-up, so the closing note is visible
+    # to the same keys as the follow-up (the follow-up plan).
+    if audience:
+        note_labels = [_resolve_audience(conn, scope, audience)]
+    elif closes is not None:
+        label_rows = conn.execute(
+            "SELECT label_id FROM entity_labels WHERE entity_id = %s", (closes,)
+        ).fetchall()
+        note_labels = [str(r["label_id"]) for r in label_rows] or None
+    else:
+        note_labels = None
+    if src is not None:
+        # The people the note is about, and the label a new person of the note gets
+        # (the GDPR plan, part 2). The people are of the final link set, with the
+        # copied links of a `closes` call (the follow-up plan).
+        new_labels = note_labels
+        if new_labels is None and scope.default_label_id and new_people:
+            new_labels = [scope.default_label_id]
+        check_source_purpose(
+            conn,
+            scope,
+            source,
+            person_ids=_person_ids(conn, linked_ids + copied),
+            new_label_ids=new_labels,
+        )
+    note_id = _new_entity(conn, scope, "add_note", "note", labels=note_labels)
+    conn.execute(
+        "INSERT INTO notes (entity_id, date, text, source_id, due_on) VALUES (%s, %s, %s, %s, %s)",
+        (note_id, note_date, text, source_id, due),
+    )
+    created = []
+    for p in new_people:
+        pid = _new_entity(
+            conn, scope, "add_note", "person", p.get("name"), p.get("description"),
+            p.get("gender"), note_id=note_id,
+        )  # fmt: skip
+        created.append(pid)
+    for entity_id in linked_ids + created + copied:
+        conn.execute(
+            "INSERT INTO note_links (note_id, entity_id) VALUES (%s, %s)", (note_id, entity_id)
+        )
+    if closes is not None:
+        # The close is a guarded update: no changed row means a second call closed the
+        # follow-up first, and the call gives the error of check 4 (the follow-up plan).
+        if (
+            conn.execute(
+                "UPDATE notes SET closed_by = %s WHERE entity_id = %s AND closed_by IS NULL",
+                (note_id, closes),
+            ).rowcount
+            == 0
+        ):
+            raise invalid(
+                "This follow-up already has a closing note. Do not close it again. "
+                "To open a new follow-up, give 'due' and 'linked_ids', and no 'closes'."
+            )
+        _audit(
+            conn, scope, "add_note", "update", "entity", closes,
+            old={"closed_by": None}, new={"closed_by": str(note_id)},
+        )  # fmt: skip
+    if src is not None:
+        _record_source(conn, scope, "add_note", "entity", note_id, "note", None, src)
+    row = conn.execute(
+        "SELECT date, text, source_id, due_on FROM notes WHERE entity_id = %s", (note_id,)
+    )
+    n = row.fetchone()
+    assert n is not None
+    people = _visible_entities(conn, scope, created)
+    return {
+        "note": _note_dict(conn, scope, note_id, n["date"], n["text"], n["source_id"], n["due_on"]),
+        "created_people": [_ref(people[c]) for c in created],
+    }
 
 
 # --- GDPR step 4: the review actions and the erasure refusal (parts 5, 6 and 7) --------
@@ -1686,6 +1906,11 @@ def get_person(
     person: dict[str, Any] = {
         "id": str(row["id"]),
         "name": row["name"],
+        # The name parts follow the name: visible to every key that sees the person
+        # (the plan, part B, open question 1).
+        "given_name": row["given_name"],
+        "middle_name": row["middle_name"],
+        "family_name": row["family_name"],
         "description": row["description"],
     }
     if row["forgotten"]:
@@ -1728,6 +1953,9 @@ def get_person(
         # The count holds only notes the key may read, as the list. A key without the
         # field group gets no count at all, so a count never leaks a hidden note.
         out["notes_count"] = _notes_count_of(conn, scope, person_id)
+        # The open follow-ups of the person, as the list (the follow-up plan). The list
+        # has no count, so it gives no sign of a hidden or an extra follow-up.
+        out["follow_ups"] = _follow_ups_of(conn, scope, person_id)
     if "notes" in include and scope.can_see("notes"):
         out["notes"] = _notes_of(conn, scope, person_id)
     # The sources of the values the key sees, as a separate list (the GDPR plan, part 1).
@@ -1874,7 +2102,7 @@ def _notes_of(conn: psycopg.Connection, scope: Scope, person_id: str) -> list[di
     """
     rows = conn.execute(
         # SQL: only constants of the code go into this string.
-        f"WITH {VISIBLE_CTE} SELECT n.entity_id, n.date, n.text, n.source_id"  # noqa: S608
+        f"WITH {VISIBLE_CTE} SELECT n.entity_id, n.date, n.text, n.source_id, n.due_on"  # noqa: S608
         " FROM notes n JOIN note_links nl ON nl.note_id = n.entity_id"
         " JOIN vis ON vis.id = n.entity_id JOIN entities ne ON ne.id = n.entity_id"
         " WHERE nl.entity_id = %(p)s ORDER BY n.date DESC, ne.created_at DESC, n.entity_id",
@@ -1883,7 +2111,9 @@ def _notes_of(conn: psycopg.Connection, scope: Scope, person_id: str) -> list[di
     out = []
     for n in rows:
         note_id = str(n["entity_id"])
-        out.append(_note_dict(conn, scope, note_id, n["date"], n["text"], n["source_id"]))
+        out.append(
+            _note_dict(conn, scope, note_id, n["date"], n["text"], n["source_id"], n["due_on"])
+        )
     return out
 
 
@@ -1904,6 +2134,31 @@ def _notes_count_of(conn: psycopg.Connection, scope: Scope, person_id: str) -> i
     return int(row["n"])
 
 
+def _follow_ups_of(conn: psycopg.Connection, scope: Scope, entity_id: str) -> list[dict]:
+    """The open follow-ups that link the person or the project (the follow-up plan).
+
+    The list holds the open notes with a due date, the oldest due date first, at most
+    five. A key without the field group `notes` gets no list at all, as the count.
+    """
+    rows = conn.execute(
+        # SQL: only constants of the code go into this string.
+        f"WITH {VISIBLE_CTE} SELECT n.entity_id, n.date, n.text, n.source_id, n.due_on"  # noqa: S608
+        " FROM notes n JOIN note_links nl ON nl.note_id = n.entity_id"
+        " JOIN vis ON vis.id = n.entity_id"
+        " WHERE nl.entity_id = %(p)s AND n.due_on IS NOT NULL AND n.closed_by IS NULL"
+        " ORDER BY n.due_on, n.date, n.entity_id LIMIT 5",
+        _params(scope, p=entity_id),
+    ).fetchall()
+    out = []
+    for n in rows:
+        out.append(
+            _note_dict(
+                conn, scope, str(n["entity_id"]), n["date"], n["text"], n["source_id"], n["due_on"]
+            )
+        )
+    return out
+
+
 def notes_about(conn: psycopg.Connection, scope: Scope, entity_id: str) -> list[dict]:
     """The visible notes that link a person, a place or an event. The web pages use it."""
     if not scope.can_see("notes"):
@@ -1918,6 +2173,7 @@ def _note_dict(
     date: dt.date,
     text: str,
     source_id: Any,
+    due: dt.date | None = None,
 ) -> dict:
     linked = [
         str(r["entity_id"])
@@ -1928,13 +2184,15 @@ def _note_dict(
     if source_id is not None:
         found = _visible_entities(conn, scope, [str(source_id)])
         source = _ref(found[str(source_id)]) if str(source_id) in found else None
-    return {
-        "id": note_id,
-        "date": date.isoformat(),
-        "text": text,
-        "source": source,
-        "linked": [_ref(e) for e in sorted(entities.values(), key=lambda r: str(r["id"]))],
-    }
+    out = {"id": note_id, "date": date.isoformat()}
+    # The one note shape (the follow-up plan): the field `due` is present only on a
+    # follow-up.
+    if due is not None:
+        out["due"] = due.isoformat()
+    out["text"] = text
+    out["source"] = source
+    out["linked"] = [_ref(e) for e in sorted(entities.values(), key=lambda r: str(r["id"]))]
+    return out
 
 
 # --- add_relation ------------------------------------------------------------------------
@@ -2199,82 +2457,6 @@ def _resolve_labels(conn: psycopg.Connection, scope: Scope, names: list[str]) ->
     return list(dict.fromkeys(out))
 
 
-def add_note(
-    conn: psycopg.Connection,
-    scope: Scope,
-    text: str,
-    date: dt.date | None = None,
-    source_id: str | None = None,
-    linked_ids: list[str] | None = None,
-    new_people: list[dict] | None = None,
-    audience: str | None = None,
-    source: dict | None = None,
-) -> dict:
-    scope.require_write()
-    src = _check_source(conn, source)
-    text = text.strip()
-    if not text:
-        raise invalid("The note text is empty.")
-    linked_ids = list(dict.fromkeys(linked_ids or []))
-    new_people = new_people or []
-    for p in new_people:
-        if not (p.get("name") or p.get("description")):
-            raise invalid(
-                "The new person has no name or description. Give the 'name' or the 'description' "
-                "in 'new_people'."
-            )
-        if p.get("gender") not in (None, "male", "female", "other"):
-            raise invalid("The gender must be male, female or other.")
-    ids = linked_ids + ([source_id] if source_id else [])
-    found = _visible_entities(conn, scope, ids)
-    if any(i not in found for i in ids):
-        raise not_found()
-    _refuse_forgotten(conn, *ids)
-
-    # The note gets the audience label if the call gives one, else the default label.
-    # The new people always get the default label of the key.
-    note_labels = [_resolve_audience(conn, scope, audience)] if audience else None
-    if src is not None:
-        # The people the note is about, and the label a new person of the note gets
-        # (the GDPR plan, part 2).
-        new_labels = note_labels
-        if new_labels is None and scope.default_label_id and new_people:
-            new_labels = [scope.default_label_id]
-        check_source_purpose(
-            conn,
-            scope,
-            source,
-            person_ids=_person_ids(conn, linked_ids),
-            new_label_ids=new_labels,
-        )
-    note_id = _new_entity(conn, scope, "add_note", "note", labels=note_labels)
-    conn.execute(
-        "INSERT INTO notes (entity_id, date, text, source_id) VALUES (%s, %s, %s, %s)",
-        (note_id, date or periods.today(), text, source_id),
-    )
-    created = []
-    for p in new_people:
-        pid = _new_entity(
-            conn, scope, "add_note", "person", p.get("name"), p.get("description"),
-            p.get("gender"), note_id=note_id,
-        )  # fmt: skip
-        created.append(pid)
-    for entity_id in linked_ids + created:
-        conn.execute(
-            "INSERT INTO note_links (note_id, entity_id) VALUES (%s, %s)", (note_id, entity_id)
-        )
-    if src is not None:
-        _record_source(conn, scope, "add_note", "entity", note_id, "note", None, src)
-    row = conn.execute("SELECT date, text, source_id FROM notes WHERE entity_id = %s", (note_id,))
-    n = row.fetchone()
-    assert n is not None
-    people = _visible_entities(conn, scope, created)
-    return {
-        "note": _note_dict(conn, scope, note_id, n["date"], n["text"], n["source_id"]),
-        "created_people": [_ref(people[c]) for c in created],
-    }
-
-
 # --- search_notes ------------------------------------------------------------------------
 
 
@@ -2318,7 +2500,9 @@ def search_notes(
         return []
     out = []
     for n in rows:
-        note = _note_dict(conn, scope, str(n["entity_id"]), n["date"], n["text"], n["source_id"])
+        note = _note_dict(
+            conn, scope, str(n["entity_id"]), n["date"], n["text"], n["source_id"], n["due_on"]
+        )
         if query:
             note["score"] = round(float(n["score"]), 3)
         out.append(note)
@@ -2550,15 +2734,21 @@ def list_people(
     return {"people": [_ref(r) for r in rows[offset : offset + limit]], "total": len(rows)}
 
 
-def list_places(conn: psycopg.Connection, scope: Scope, category: str | None = None) -> list[dict]:
+def list_places(
+    conn: psycopg.Connection, scope: Scope, category: str | None = None, label_id: str | None = None
+) -> list[dict]:
     """The visible places, with the category and the address if the key may read it."""
+    if label_id is not None and label_id not in scope.label_ids:
+        raise not_found()
     rows = conn.execute(
         # SQL: only constants of the code go into this string.
         f"WITH {VISIBLE_CTE} SELECT {_ENTITY_COLS} FROM entities e JOIN vis ON vis.id = e.id"  # noqa: S608
         " WHERE e.type = 'place'"
         " AND (%(cat)s::text IS NULL OR e.properties ->> 'category' = %(cat)s)"
+        " AND (%(label)s::uuid IS NULL OR EXISTS (SELECT 1 FROM entity_labels l"
+        "      WHERE l.entity_id = e.id AND l.label_id = %(label)s::uuid))"
         " ORDER BY lower(e.display_name), e.id",
-        _params(scope, cat=category),
+        _params(scope, cat=category, label=label_id),
     ).fetchall()
     show = scope.can_see("address")
     return [
@@ -2913,6 +3103,9 @@ def create_person(
     conn: psycopg.Connection,
     scope: Scope,
     name: str | None = None,
+    given_name: str | None = None,
+    middle_name: str | None = None,
+    family_name: str | None = None,
     description: str | None = None,
     gender: str | None = None,
     birthday: dt.date | None = None,
@@ -2931,7 +3124,15 @@ def create_person(
 ) -> dict:
     scope.require_write()
     name = (name or "").strip() or None
+    given_name = (given_name or "").strip() or None
+    middle_name = (middle_name or "").strip() or None
+    family_name = (family_name or "").strip() or None
     description = (description or "").strip() or None
+    # A new person without a name gets the name from the parts, in the order given,
+    # middle, family, when the given name or the family name is set (the plan, part B).
+    # A middle name alone is no name.
+    if name is None and description is None and (given_name or family_name):
+        name = " ".join(p for p in (given_name, middle_name, family_name) if p)
     if not (name or description):
         raise invalid("A new person needs a name or a description.")
     if gender is not None:
@@ -2976,12 +3177,16 @@ def create_person(
     person_id = _new_entity(
         conn, scope, "create_person", "person", name, description, gender,
         birthday=birthday, properties=props, labels=chosen, death_date=death_date,
+        given_name=given_name, middle_name=middle_name, family_name=family_name,
     )  # fmt: skip
     return {"person": _ref(_one_visible(conn, scope, person_id, "person"))}
 
 
 _PERSON_FIELDS = {
     "name": None,
+    "given_name": None,
+    "middle_name": None,
+    "family_name": None,
     "description": None,
     "gender": "gender",
     "birthday": "birthday",
@@ -3022,6 +3227,9 @@ def update_person(conn: psycopg.Connection, scope: Scope, person_id: str, change
     props = dict(row["properties"] or {})
     old: dict[str, Any] = {
         "name": row["name"],
+        "given_name": row["given_name"],
+        "middle_name": row["middle_name"],
+        "family_name": row["family_name"],
         "description": row["description"],
         "gender": row["gender"],
         "birthday": row["birthday"],
@@ -3072,8 +3280,19 @@ def update_person(conn: psycopg.Connection, scope: Scope, person_id: str, change
                 props.pop(key, None)
     conn.execute(
         "UPDATE entities SET display_name = %s, gender = %s, birthday = %s, death_date = %s,"
-        " properties = %s, updated_at = now() WHERE id = %s",
-        (new["name"], new["gender"], new["birthday"], new["death_date"], Jsonb(props), person_id),
+        " given_name = %s, middle_name = %s, family_name = %s, properties = %s,"
+        " updated_at = now() WHERE id = %s",
+        (
+            new["name"],
+            new["gender"],
+            new["birthday"],
+            new["death_date"],
+            new["given_name"],
+            new["middle_name"],
+            new["family_name"],
+            Jsonb(props),
+            person_id,
+        ),
     )
     for key in sorted(diff):
         if key in _SOURCE_FIELDS:
@@ -3252,8 +3471,9 @@ def set_channels(
 # --- set_person (MCP) --------------------------------------------------------------------
 
 _CLEARABLE = (
-    "name", "description", "gender", "birthday", "died", "preferred_channel",
-    "interests", "skills", "likes", "dislikes", "enrichment", "location",
+    "name", "given_name", "middle_name", "family_name", "description", "gender", "birthday",
+    "died", "preferred_channel", "interests", "skills", "likes", "dislikes", "enrichment",
+    "location",
 )  # fmt: skip
 
 
@@ -3408,6 +3628,9 @@ def set_person(
     scope: Scope,
     person_id: str | None = None,
     name: str | None = None,
+    given_name: str | None = None,
+    middle_name: str | None = None,
+    family_name: str | None = None,
     description: str | None = None,
     gender: str | None = None,
     birthday: str | None = None,
@@ -3466,11 +3689,25 @@ def set_person(
     given = {
         k: v
         for k, v in (
-            ("name", name), ("description", description), ("gender", gender),
+            ("name", name), ("given_name", given_name), ("middle_name", middle_name),
+            ("family_name", family_name), ("description", description), ("gender", gender),
             ("birthday", birthday), ("died", died),
         )
         if v is not None
     }  # fmt: skip
+    # A new person without a name gets the name from the parts, in the order given, middle,
+    # family, when the given name or the family name is set (the plan, part B). An existing
+    # person keeps its name; the parts do not write it on an update.
+    if person_id is None and (
+        "name" not in given
+        and "description" not in given
+        and (given.get("given_name") or given.get("family_name"))
+    ):
+        given["name"] = " ".join(
+            p
+            for p in (given.get("given_name"), given.get("middle_name"), given.get("family_name"))
+            if p
+        )
     for k, v in given.items():
         if not v.strip():
             raise invalid(f"The '{k}' is empty. Use the 'clear' list to empty the field.")
@@ -3510,7 +3747,9 @@ def set_person(
             raise invalid("The 'contacted_on' is in the future. Give the day of the contact.")
 
     changes: dict[str, Any] = {
-        k: given.get(k) for k in ("name", "description", "gender") if k in given or k in clear
+        k: given.get(k)
+        for k in ("name", "given_name", "middle_name", "family_name", "description", "gender")
+        if k in given or k in clear
     }
     if "birthday" in given:
         changes.update(_birthday_changes(given["birthday"]))
@@ -3549,7 +3788,9 @@ def set_person(
                 raise _labels_on_change()
             _refuse_same_name(conn, scope, changes["name"])
         person_id = create_person(
-            conn, scope, name=changes.get("name"), description=changes.get("description"),
+            conn, scope, name=changes.get("name"),
+            given_name=changes.get("given_name"), middle_name=changes.get("middle_name"),
+            family_name=changes.get("family_name"), description=changes.get("description"),
             gender=changes.get("gender"), birthday=changes.get("birthday"),
             birthday_no_year=changes.get("birthday_no_year"),
             death_date=changes.get("death_date"), died=changes.get("died"),
@@ -4636,6 +4877,8 @@ def get_project(
         # The count holds only notes the key may read, as in get_person. A key without
         # the field group gets no count at all, so a count never leaks a hidden note.
         out["notes_count"] = _notes_count_of(conn, scope, project_id)
+        # The open follow-ups of the project, as the list (the follow-up plan).
+        out["follow_ups"] = _follow_ups_of(conn, scope, project_id)
     if not scope.can_see("relations"):
         out["members"] = []
         return out
@@ -4643,12 +4886,16 @@ def get_project(
     return out
 
 
-def list_projects(conn: psycopg.Connection, scope: Scope) -> list[dict]:
+def list_projects(
+    conn: psycopg.Connection, scope: Scope, label_id: str | None = None
+) -> list[dict]:
     """The visible projects: the name, the status and the count of the visible members.
 
     The count counts the people the key can see. Without the field group `relations`,
     the count is absent, so the page shows no number.
     """
+    if label_id is not None and label_id not in scope.label_ids:
+        raise not_found()
     sql = (
         # SQL: only constants of the code go into this string.
         f"WITH {VISIBLE_CTE} SELECT p.id, p.display_name, p.properties ->> 'status' AS status,"  # noqa: S608
@@ -4657,9 +4904,11 @@ def list_projects(conn: psycopg.Connection, scope: Scope) -> list[dict]:
         "      WHERE r.object_id = p.id AND r.predicate = 'member_of') AS members"
         " FROM entities p JOIN vis ON vis.id = p.id"
         " WHERE p.type = 'project'"
+        " AND (%(label)s::uuid IS NULL OR EXISTS (SELECT 1 FROM entity_labels l"
+        "      WHERE l.entity_id = p.id AND l.label_id = %(label)s::uuid))"
         " ORDER BY lower(p.display_name) NULLS LAST, p.id"
     )
-    rows = conn.execute(sql, _params(scope)).fetchall()
+    rows = conn.execute(sql, _params(scope, label=label_id)).fetchall()
     show = scope.can_see("relations")
     return [
         {
@@ -5127,6 +5376,16 @@ def delete_note(conn: psycopg.Connection, scope: Scope, note_id: str) -> dict:
             old={"source_id": note_id}, new={"source_id": None},
         )  # fmt: skip
         conn.execute("UPDATE notes SET source_id = NULL WHERE entity_id = %s", (r["entity_id"],))
+    # The follow-up plan: a note that closes a follow-up re-opens the follow-up, with the
+    # audit row, before the delete. The rule on the foreign key works as a safety net.
+    for r in conn.execute(
+        "SELECT entity_id FROM notes WHERE closed_by = %s", (note_id,)
+    ).fetchall():
+        _audit(
+            conn, scope, "delete_note", "update", "entity", str(r["entity_id"]),
+            old={"closed_by": note_id}, new={"closed_by": None},
+        )  # fmt: skip
+    conn.execute("UPDATE notes SET closed_by = NULL WHERE closed_by = %s", (note_id,))
     n = conn.execute("SELECT date, text, source_id FROM notes WHERE entity_id = %s", (note_id,))
     n = n.fetchone()
     assert n is not None
@@ -5410,11 +5669,12 @@ def forget_person(
     _audit_for(conn, scope, "redact", "redact", "entity", pid, new={"rows": changed})
     # The row of the forget: who, when and which person, with no values.
     _audit_for(conn, scope, "forget_person", "forget", "entity", pid)
-    # The values go. The ID, the placeholder name and the flag stay.
+    # The values go. The ID, the placeholder name and the flag stay. The name parts go
+    # with the name (the plan, part B).
     conn.execute(
         "UPDATE entities SET display_name = %s, gender = NULL, birthday = NULL,"
-        " death_date = NULL, contacted_on = NULL, properties = '{}'::jsonb,"
-        " forgotten = true, updated_at = now()"
+        " death_date = NULL, contacted_on = NULL, given_name = NULL, middle_name = NULL,"
+        " family_name = NULL, properties = '{}'::jsonb, forgotten = true, updated_at = now()"
         " WHERE id = %s",
         (placeholder, pid),
     )

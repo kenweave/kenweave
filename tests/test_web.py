@@ -6,13 +6,14 @@ The web routes commit their writes, so this module has a database of its own.
 import datetime as dt
 import re
 import uuid
+from urllib.parse import quote
 
 import psycopg
 import pytest
 from psycopg.rows import dict_row
 from starlette.testclient import TestClient
 
-from kenweave import keys, seed, service
+from kenweave import importer, keys, seed, service, vcard
 from kenweave.db import make_pool
 from kenweave.migrate import migrate
 from kenweave.scope import authenticate, hash_key
@@ -349,6 +350,69 @@ def test_edit_person(client):
     assert "Daarna" in html and "--02-29" in html and "no year" in html and "Bijnaam" in html
 
 
+def test_the_person_form_saves_the_name_parts(client, world):
+    # The form saves the parts, and the person page shows the set parts under the name.
+    r = post(
+        client,
+        "/people/new",
+        {"name": "Ruth Testpersoon", "given_name": "Ruth", "middle_name": "Miriam",
+         "family_name": "Testpersoon", "labels": ""},
+    )  # fmt: skip
+    pid = person_id_from(r)
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT given_name, middle_name, family_name FROM entities WHERE id = %s", (pid,)
+        ).fetchone()
+    assert (row["given_name"], row["middle_name"], row["family_name"]) == (
+        "Ruth",
+        "Miriam",
+        "Testpersoon",
+    )
+    page = client.get(f"/people/{pid}").text
+    assert "Ruth Miriam Testpersoon" in page
+    # The parts are in the edit form, and an edit that leaves them empty clears them.
+    form = client.get(f"/people/{pid}/edit").text
+    assert 'value="Ruth"' in form and 'value="Miriam"' in form and 'value="Testpersoon"' in form
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', form)
+    r = post(client, f"/people/{pid}/edit", {"name": "Ruth Testpersoon", "labels": labels[0]})
+    assert r.status_code == 303
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT given_name, middle_name, family_name FROM entities WHERE id = %s", (pid,)
+        ).fetchone()
+    assert (row["given_name"], row["middle_name"], row["family_name"]) == (None, None, None)
+    assert "Ruth Miriam" not in client.get(f"/people/{pid}").text
+
+
+def test_an_edit_with_an_empty_name_keeps_the_name_of_the_person(client, world):
+    # The name from the parts is for a new person only (the plan, part B). An edit of an
+    # existing person with an empty name field and filled parts refuses the save, and the
+    # person stays as it was.
+    r = post(
+        client,
+        "/people/new",
+        {"name": "Dina Levi", "given_name": "Dina", "family_name": "Levi", "labels": ""},
+    )
+    pid = person_id_from(r)
+    form = client.get(f"/people/{pid}/edit").text
+    labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', form)
+    r = post(
+        client,
+        f"/people/{pid}/edit",
+        {"name": "", "given_name": "Dina", "family_name": "Levi", "labels": labels[0]},
+    )
+    assert r.status_code == 400 and "no name or description" in r.text
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT display_name, given_name, family_name FROM entities WHERE id = %s", (pid,)
+        ).fetchone()
+    assert (row["display_name"], row["given_name"], row["family_name"]) == (
+        "Dina Levi",
+        "Dina",
+        "Levi",
+    )
+
+
 def test_the_died_field_stores_the_three_forms_and_shows_the_error(client):
     labels = re.findall(r'name="labels" value="([0-9a-f-]+)"', client.get("/people/new").text)
     r = post(
@@ -544,8 +608,11 @@ def test_household_member_and_end_relation(client, world):
     )
     assert r.status_code == 303
     assert "until 2026-06-01" in client.get(f"/households/{hid}").text
+    # The form always sends the labels. The household keeps its default label (family).
     edit = post(
-        client, f"/households/{hid}/edit", {"name": "Nieuwe Naam", "street": "Web Straat 2"}
+        client,
+        f"/households/{hid}/edit",
+        {"name": "Nieuwe Naam", "street": "Web Straat 2", "labels": world.ids["label:family"]},
     )
     assert "Nieuwe Naam" in client.get(edit.headers["location"]).text
 
@@ -722,6 +789,18 @@ def test_import_preview_and_confirm(client, world):
     assert "similar name" in client.get(r.headers["location"]).text
 
 
+def test_the_import_preview_shows_the_name_parts(client):
+    data = (
+        b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Proef Persoon\r\n"
+        b"N:Persoon;Proef;Middeleeuwen;;\r\nEND:VCARD\r\n"
+    )
+    r = upload(client, data)
+    assert r.status_code == 303
+    page = client.get(r.headers["location"]).text
+    assert "Proef Persoon" in page
+    assert "Name parts: Proef Middeleeuwen Persoon." in page
+
+
 def test_import_bad_files(client):
     assert upload(client, b"").status_code == 400
     assert "no vCard cards" in upload(client, b"hello").text
@@ -742,6 +821,244 @@ def test_import_preview_has_no_link_for_a_non_link_social_value(client):
     # The value is not a profile and has no link. The field is in the not-imported list.
     assert "javascript:alert(1)" not in page
     assert "X-SOCIALPROFILE" in page
+
+
+# --- the vCard export ---------------------------------------------------------------------
+
+
+def test_single_vcard_export(client, pool, world):
+    r = client.get(f"/people/{world.ids['jan']}/vcard")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/vcard")
+    # The safe name is the plain filename, the real name goes in filename* (RFC 6266).
+    assert 'filename="Jan_Vos.vcf"' in r.headers["content-disposition"]
+    assert "filename*=UTF-8''Jan%20Vos.vcf" in r.headers["content-disposition"]
+    cards = vcard.parse_bytes(r.content)
+    assert len(cards) == 1
+    card = cards[0]
+    assert card.name == "Jan Vos"
+    assert card.birthday == dt.date(1980, 5, 14)
+    # The seed has no vcard_uid, so the UID is the ID of the store.
+    assert card.uid == world.ids["jan"]
+    assert "Linden Street 4" in r.text
+    # A person the key cannot see answers 404, the same as an unknown ID.
+    leak = make_client(pool, DEV_KEYS["leak"])
+    hidden = leak.get(f"/people/{world.ids['jan']}/vcard")
+    missing = leak.get("/people/00000000-0000-0000-0000-000000000000/vcard")
+    assert hidden.status_code == missing.status_code == 404
+    assert hidden.text == missing.text
+
+
+def test_single_vcard_export_with_a_read_only_key(client, pool, world):
+    # The export is a read. The key `cos-bot` holds the field groups relations and notes
+    # only, so its card holds the name and the UID only.
+    reader = make_client(pool, DEV_KEYS["cos-bot"])
+    r = reader.get(f"/people/{world.ids['jan']}/vcard")
+    assert r.status_code == 200
+    card = vcard.parse_bytes(r.content)[0]
+    assert card.name == "Jan Vos" and card.uid == world.ids["jan"]
+    assert card.birthday is None and card.channels == [] and card.address is None
+
+
+def test_single_vcard_export_with_a_hebrew_name(client, pool, world):
+    # A name without Latin letters gives no usable safe name, so the file is person.vcf.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        pid = service.create_person(conn, scope, name="יוסי כהן")["person"]["id"]
+        conn.commit()
+    r = client.get(f"/people/{pid}/vcard")
+    assert r.status_code == 200
+    assert 'filename="person.vcf"' in r.headers["content-disposition"]
+    assert f"filename*=UTF-8''{quote('יוסי כהן.vcf', safe='')}" in r.headers["content-disposition"]
+    card = vcard.parse_bytes(r.content)[0]
+    assert card.name == "יוסי כהן"
+
+
+def test_the_person_page_shows_the_export_link_for_every_key(client, pool, world):
+    pid = world.ids["jan"]
+    page = client.get(f"/people/{pid}").text
+    link = f'<a href="/people/{pid}/vcard">Export vCard</a>'
+    assert 'Edit this person</a> · <a href="/merge?keep=' in page
+    assert link in page
+    # The read-only key sees the export link and no write link.
+    ro = make_client(pool, DEV_KEYS["cos-bot"]).get(f"/people/{pid}").text
+    assert link in ro
+    assert "Edit this person" not in ro and "Merge this person with" not in ro
+
+
+def test_forgotten_person_has_no_export(client, pool, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        pid = service.create_person(conn, scope, name="Vergetten Testpersoon")["person"]["id"]
+        service.forget_person(conn, scope, pid, "Plaathouder")
+        conn.commit()
+    page = client.get(f"/people/{pid}").text
+    assert "Export vCard" not in page
+    assert client.get(f"/people/{pid}/vcard").status_code == 404
+
+
+def test_export_import_round_trip_offers_the_person(client, world):
+    r = client.get(f"/people/{world.ids['jan']}/vcard")
+    card = vcard.parse_bytes(r.content)[0]
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        matches = importer.find_matches(conn, scope, card)
+        # The scope holds: a key that cannot see the person gets no match for the person.
+        leak_scope = authenticate(conn, DEV_KEYS["leak"])
+        assert leak_scope is not None
+        hidden_matches = importer.find_matches(conn, leak_scope, card)
+    assert matches and matches[0]["person"]["id"] == world.ids["jan"]
+    assert "same vCard UID" in matches[0]["reasons"]
+    assert all(m["person"]["id"] != world.ids["jan"] for m in hidden_matches)
+
+
+def test_import_link_moved_to_the_people_page(client, pool):
+    page = client.get("/").text
+    # The link sits next to "Add a person" on the People page.
+    assert '<a href="/people/new">Add a person</a> · <a href="/import">Import vCard</a>' in page
+    # The menu item is gone: the text appears exactly once on the page.
+    assert page.count(">Import vCard</a>") == 1
+    # The read-only key sees no import link, because the import writes.
+    ro = make_client(pool, DEV_KEYS["cos-bot"]).get("/").text
+    assert ">Import vCard</a>" not in ro
+
+
+def test_menu_people_item_is_highlighted_on_import(client):
+    html = client.get("/import").text
+    assert '<a href="/" aria-current="page">People</a>' in html
+    # The menu item "Import vCard" is gone.
+    assert 'href="/import">Import vCard' not in html
+
+
+# --- the multi export ----------------------------------------------------------------------
+
+
+def test_the_vcard_page_lists_the_people_with_check_boxes(client, pool, world):
+    html = client.get("/vcard").text
+    assert f'<input type="checkbox" name="people" value="{world.ids["jan"]}">' in html
+    assert "Export the checked people" in html
+    assert 'name="all" value="1"' in html
+    # The name search and the label filter, as the People page has them.
+    assert 'type="search" name="q"' in html
+    assert 'name="label"' in html
+    # The total count of the matches is shown.
+    assert "people" in html
+    # The People page has the link to the export page, for every key.
+    page = client.get("/").text
+    assert '<a href="/vcard">Export people to vCard</a>' in page
+    ro = make_client(pool, DEV_KEYS["cos-bot"]).get("/").text
+    assert '<a href="/vcard">Export people to vCard</a>' in ro
+
+
+def test_the_people_item_is_highlighted_on_the_vcard_page(client):
+    assert '<a href="/" aria-current="page">People</a>' in client.get("/vcard").text
+
+
+def test_multi_export_of_two_checked_people(client, world):
+    r = post(client, "/vcard", {"people": [world.ids["jan"], world.ids["els"]]})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/vcard")
+    day = dt.date.today().strftime("%Y%m%d")
+    assert f'filename="kenweave-export-{day}.vcf"' in r.headers["content-disposition"]
+    cards = vcard.parse_bytes(r.content)
+    assert [c.name for c in cards] == ["Jan Vos", "Els Vos"]
+
+
+def test_multi_export_with_no_checked_row_shows_the_page_again(client):
+    r = post(client, "/vcard", {})
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "No rows checked" in r.text
+    # The form shows again, not an empty file.
+    assert 'name="people"' in r.text
+
+
+def test_multi_export_refuses_more_checked_rows_than_the_cap(client):
+    # The page shows one page of rows, but a form can send more IDs than the cap.
+    ids = [str(uuid.uuid4()) for _ in range(501)]
+    r = post(client, "/vcard", {"people": ids})
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "Too many rows: 501, the limit is 500." in r.text
+
+
+def test_multi_export_refuses_more_than_the_cap(client, pool, world):
+    # A key that sees 501 people, in a label of its own. The other keys of the module
+    # hold no such label, so they see none of these people.
+    raw = "dev-bulk-" + uuid.uuid4().hex
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        label = conn.execute(
+            "INSERT INTO entities (type, display_name) VALUES ('label', 'bulk-test') RETURNING id"
+        ).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO keys (name, key_hash, access, fields) VALUES (%s, %s, %s, %s)",
+            ("bulk-test", hash_key(raw), "read", ["relations", "gender"]),
+        )
+        key = conn.execute("SELECT id FROM keys WHERE key_hash = %s", (hash_key(raw),)).fetchone()[
+            "id"
+        ]
+        conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key, label))
+        people = conn.execute(
+            "INSERT INTO entities (type, display_name) SELECT 'person', 'Bulk Person ' || g::text"
+            " FROM generate_series(1, 501) AS g RETURNING id"
+        ).fetchall()
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
+                [(r["id"], label) for r in people],
+            )
+        conn.commit()
+    bulk = make_client(pool, raw)
+    # The page says so next to the button.
+    page = bulk.get("/vcard").text
+    assert "Narrow the search or the label: 501 matches, the limit is 500." in page
+    # The page has more than one page, so it says that the check boxes count per page.
+    assert "The check boxes count for this page only." in page
+    # The export refuses with the message. It never cuts the file.
+    r = post(bulk, "/vcard", {"all": "1"})
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "Narrow the search or the label: 501 matches, the limit is 500" in r.text
+
+
+def test_multi_export_skips_forgotten_and_invisible_people(client, pool, world):
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, DEV_KEYS["ui"])
+        assert scope is not None
+        pid = service.create_person(conn, scope, name="Vergetten Meerperson")["person"]["id"]
+        service.forget_person(conn, scope, pid, "Plaathouder")
+        conn.commit()
+    unknown = "00000000-0000-0000-0000-000000000000"
+    r = post(client, "/vcard", {"people": [world.ids["jan"], pid, unknown]})
+    assert r.status_code == 200
+    cards = vcard.parse_bytes(r.content)
+    # The file holds the visible person only. No sign of the forgotten person or the ID.
+    assert [c.name for c in cards] == ["Jan Vos"]
+    assert pid not in r.text and unknown not in r.text
+    # A key that cannot see the person gets no file, the page shows again.
+    leak = make_client(pool, DEV_KEYS["leak"])
+    r = post(leak, "/vcard", {"people": [world.ids["jan"]]})
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "No people to export among the chosen rows." in r.text
+
+
+def test_multi_export_holds_the_field_groups_of_the_key(client, pool, world):
+    # The export is a read: the card holds only the field groups of the key.
+    ro = make_client(pool, DEV_KEYS["cos-bot"])
+    r = post(ro, "/vcard", {"people": [world.ids["jan"]]})
+    assert r.status_code == 200
+    card = vcard.parse_bytes(r.content)[0]
+    assert card.name == "Jan Vos" and card.uid == world.ids["jan"]
+    assert card.birthday is None and card.channels == [] and card.address is None
+
+
+def test_bad_csrf_token_on_the_vcard_export(client):
+    r = client.post("/vcard", data={"csrf_token": "0" * 64}, headers={"Origin": ORIGIN})
+    assert r.status_code == 403
 
 
 # --- no key ------------------------------------------------------------------------------
@@ -960,6 +1277,7 @@ def test_get_routes_never_write(client, world):
         ).fetchone()["id"]
     paths = [
         "/", "/?q=Vos", "/people/new", f"/people/{ids['jan']}", f"/people/{ids['jan']}/edit",
+        f"/people/{ids['jan']}/vcard", "/vcard",
         "/households", "/households/new", f"/households/{ids['h_linden']}",
         f"/households/{ids['h_linden']}/edit", "/import",
         "/merge", f"/merge?keep={ids['jan']}&merge={ids['els']}",
@@ -1404,7 +1722,12 @@ def test_place_edit_and_member_with_role(client, world):
     # The edit page of a place has a category select and address fields.
     form = client.get(f"/households/{ids['gym']}/edit").text
     assert 'value="Fit Gym"' in form and 'name="category"' in form and 'value="gym"' in form
-    r = post(client, f"/households/{ids['gym']}/edit", {"name": "The Gym"})
+    # The form always sends the labels. The gym keeps its label (daycare).
+    r = post(
+        client,
+        f"/households/{ids['gym']}/edit",
+        {"name": "The Gym", "labels": ids["label:daycare"]},
+    )
     assert r.status_code == 303
     html = client.get(r.headers["location"]).text
     assert "The Gym" in html and "member of" in html  # Dana, trainer
@@ -1512,6 +1835,7 @@ def test_project_edit_form_and_save(pool, world):
     form = q.get(f"/projects/{pid}/edit").text
     assert 'value="Harbor Bridge"' in form
     assert ">A planning tool for the harbor club</textarea>" in form
+    # The form always sends the labels. The project keeps its label (work).
     r = post(
         q,
         f"/projects/{pid}/edit",
@@ -1519,6 +1843,7 @@ def test_project_edit_form_and_save(pool, world):
             "name": "Harbor Bridge Two",
             "description": "A new goal.",
             "status": "paused",
+            "labels": world.ids["label:work"],
         },
     )
     assert r.status_code == 303
@@ -1530,8 +1855,9 @@ def test_project_edit_form_and_save(pool, world):
     r = post(
         q,
         f"/projects/{pid}/edit",
-        {"name": "Harbor Bridge Two", "description": "", "status": "ended"},
-    )
+        {"name": "Harbor Bridge Two", "description": "", "status": "ended",
+         "labels": world.ids["label:work"]},
+    )  # fmt: skip
     assert r.status_code == 303
     html = q.get(f"/projects/{pid}").text
     assert "A new goal." not in html
@@ -1701,6 +2027,25 @@ def test_merge_preview_needs_all_field_groups(client, pool, world):
     cos_bot = make_client(pool, DEV_KEYS["cos-bot"])
     r = cos_bot.get(f"/merge?keep={ids['jan']}&merge={ids['els']}")
     assert r.status_code == 400
+
+
+def test_the_merge_page_shows_a_part_conflict(client, world):
+    # A part that disagrees is a conflict on the page, as the name. The resolve picks a side.
+    a = person_id_from(
+        post(client, "/people/new", {"name": "Dubbel Naam", "given_name": "Een", "labels": ""})
+    )
+    b = person_id_from(
+        post(client, "/people/new", {"name": "Dubbel Naam", "given_name": "Twee", "labels": ""})
+    )
+    page = client.get(f"/merge?keep={a}&merge={b}").text
+    # The same name gives no conflict on the name. The given name conflicts.
+    assert 'name="resolve_name"' not in page and 'name="resolve_given_name"' in page
+    r = post(client, "/merge", {"keep_id": a, "merge_id": b, "resolve_given_name": "merge"})
+    assert r.status_code == 303 and r.headers["location"] == f"/people/{a}?done=merged"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute("SELECT given_name FROM entities WHERE id = %s", (a,)).fetchone()
+    assert row["given_name"] == "Twee"
+    assert client.get(f"/people/{b}").status_code == 404
 
 
 def test_the_households_index_shows_the_places(client, world):
@@ -3033,3 +3378,194 @@ def test_import_confirm_add_to_with_a_chosen_label_makes_the_company_and_the_lin
             (world.ids["jan"], "Vos Energie"),
         ).fetchone()
     assert row is not None
+
+
+# --- the labels on the place, household and project forms --------------------------------
+
+
+def _project_labels_of(world, project_id: str) -> set[str]:
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            "SELECT l.display_name AS name FROM entities e"
+            " JOIN entity_labels el ON el.entity_id = e.id"
+            " JOIN entities l ON l.id = el.label_id"
+            " WHERE e.type = 'project' AND e.id = %s",
+            (project_id,),
+        ).fetchall()
+    return {r["name"] for r in rows}
+
+
+def test_a_new_project_with_a_label_through_the_form(pool, world):
+    # The web client of the network bot holds only the label work. The form offers the
+    # label, and the project gets it.
+    q = network_bot_client(pool)
+    r = post(
+        q, "/projects/new", {"name": "Web Lighthouse Plan", "labels": _label_id(world, "work")}
+    )
+    assert r.status_code == 303, r.text
+    pid = r.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+    assert _project_labels_of(world, pid) == {"work"}
+    # The page shows the label, and the edit form shows it checked.
+    html = q.get(f"/projects/{pid}").text
+    assert "<dt>Labels</dt>" in html and ">work<" in html
+    edit = q.get(f"/projects/{pid}/edit").text
+    assert f'name="labels" value="{_label_id(world, "work")}" checked' in edit
+
+
+def test_a_new_household_with_a_label_through_the_form(client, world):
+    r = post(
+        client,
+        "/households/new",
+        {
+            "street": "Labelestraat 1",
+            "city": "Zeist",
+            "postal_code": "3700 AA",
+            "labels": _label_id(world, "daycare"),
+        },
+    )
+    hid = person_id_from(r)
+    # The checked box replaces the default label of the web key (family).
+    assert _labels_of(world, "Labelestraat 1, Zeist") == {"daycare"}
+    # The page shows the label, and the edit form shows it checked.
+    html = client.get(f"/households/{hid}").text
+    assert "<dt>Labels</dt>" in html and ">daycare<" in html
+    edit = client.get(f"/households/{hid}/edit").text
+    assert f'name="labels" value="{_label_id(world, "daycare")}" checked' in edit
+
+
+def test_a_new_place_without_a_checked_box_gets_the_default_label(pool, world):
+    # The network bot holds only work, and work is its default label. The form without a
+    # checked box keeps it.
+    q = network_bot_client(pool)
+    r = post(q, "/places/new", {"name": "Default Label Pier"})
+    assert r.status_code == 303, r.text
+    assert _labels_of(world, "Default Label Pier") == {"work"}
+
+
+def test_change_the_labels_of_a_place_through_the_form(client, world):
+    # The place gets the default label of the web key (family). The edit form changes it
+    # to daycare, and the store writes an audit row with the tool set_labels.
+    r = post(client, "/places/new", {"name": "Changing Label Pier"})
+    hid = person_id_from(r)
+    post(
+        client,
+        f"/households/{hid}/edit",
+        {"name": "Changing Label Pier", "labels": _label_id(world, "daycare")},
+    )
+    assert _labels_of(world, "Changing Label Pier") == {"daycare"}
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT old_values, new_values FROM audit_log"
+            " WHERE target_id = %s AND tool = 'set_labels'",
+            (hid,),
+        ).fetchone()
+    assert row is not None
+    assert row["old_values"]["labels"] == ["family"]
+    assert row["new_values"]["labels"] == ["daycare"]
+
+
+def test_a_key_with_the_label_finds_them_and_a_key_without_does_not(pool, world):
+    q = network_bot_client(pool)
+    r = post(
+        q, "/projects/new", {"name": "Beacon Point Project", "labels": _label_id(world, "work")}
+    )
+    pid = r.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+    r = post(q, "/places/new", {"name": "Beacon Point Dock", "labels": _label_id(world, "work")})
+    hid = r.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        work = authenticate(conn, DEV_KEYS["network-bot"])
+        ui = authenticate(conn, DEV_KEYS["ui"])
+        # The key with only work finds the project and the place.
+        found = service.find_project(conn, work, query="Beacon Point Project")
+        assert [p["project"]["id"] for p in found] == [pid]
+        found = service.find_place(conn, work, query="Beacon Point Dock")
+        assert [p["place"]["id"] for p in found] == [hid]
+        # The web key without work does not find them.
+        assert service.find_project(conn, ui, query="Beacon Point Project") == []
+        assert service.find_place(conn, ui, query="Beacon Point Dock") == []
+
+
+def test_the_form_refuses_a_label_that_the_key_does_not_hold(client, world):
+    # The web key holds family and daycare. A form that sends the label work fails, and
+    # nothing is written.
+    before = count(world, "entities")
+    r = post(
+        client,
+        "/projects/new",
+        {"name": "No Such Label Project", "labels": _label_id(world, "work")},
+    )
+    assert r.status_code == 400 and "No entity with this ID is visible to this key." in r.text
+    assert count(world, "entities") == before
+
+
+def test_the_two_list_pages_filter_by_the_label(pool, client, world):
+    q = network_bot_client(pool)
+    post(q, "/projects/new", {"name": "Filter Work Project", "labels": _label_id(world, "work")})
+    post(q, "/places/new", {"name": "Filter Work Pier", "labels": _label_id(world, "work")})
+    # The list of the key with work shows the work entities, and the filter keeps them.
+    html = q.get("/projects").text
+    assert "Filter Work Project" in html and '<select name="label"' in html
+    html = q.get(f"/projects?label={world.ids['label:work']}").text
+    assert "Filter Work Project" in html
+    html = q.get(f"/households?label={world.ids['label:work']}").text
+    assert "Filter Work Pier" in html
+    # The web key sees the family places, and the filter hides the work pier.
+    html = client.get("/households").text
+    assert "Linden Street" in html and "Filter Work Pier" not in html
+    html = client.get(f"/households?label={world.ids['label:family']}").text
+    assert "Linden Street" in html and "Filter Work Pier" not in html
+
+
+def _count_set_labels_audit(world, entity_id: str) -> int:
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE target_id = %s AND tool = 'set_labels'",
+            (entity_id,),
+        ).fetchone()
+    return row["n"]
+
+
+def test_a_refused_label_on_an_edit_changes_nothing(client, world):
+    # The web key holds family and daycare. The place gets the default label (family).
+    r = post(client, "/places/new", {"name": "Keep Me Pier"})
+    hid = person_id_from(r)
+    assert _labels_of(world, "Keep Me Pier") == {"family"}
+    # An edit that sends the label work, which the key does not hold, gets a 400. The
+    # savepoint cancels the name change too, and no audit row is written.
+    r = post(
+        client,
+        f"/households/{hid}/edit",
+        {"name": "Renamed Pier", "labels": _label_id(world, "work")},
+    )
+    assert r.status_code == 400
+    assert "Keep Me Pier" in client.get(f"/households/{hid}").text
+    assert _labels_of(world, "Keep Me Pier") == {"family"}
+    assert _count_set_labels_audit(world, hid) == 0
+    # The same for a project edit: the project gets the default label, and the refused
+    # label cancels the name change in the project savepoint.
+    r = post(client, "/projects/new", {"name": "Keep Me Project"})
+    pid = r.headers["location"].split("?")[0].rsplit("/", 1)[-1]
+    assert _project_labels_of(world, pid) == {"family"}
+    r = post(
+        client,
+        f"/projects/{pid}/edit",
+        {"name": "Renamed Project", "description": "", "status": "active",
+         "labels": _label_id(world, "work")},
+    )  # fmt: skip
+    assert r.status_code == 400
+    assert "Keep Me Project" in client.get(f"/projects/{pid}").text
+    assert _project_labels_of(world, pid) == {"family"}
+    assert _count_set_labels_audit(world, pid) == 0
+
+
+def test_a_list_filter_with_a_label_the_key_does_not_hold(client, world):
+    # The web key does not hold work. The people list first: the three lists must
+    # behave the same for a label the key does not hold.
+    r_people = client.get(f"/people?label={_label_id(world, 'work')}")
+    r_households = client.get(f"/households?label={_label_id(world, 'work')}")
+    r_projects = client.get(f"/projects?label={_label_id(world, 'work')}")
+    assert r_households.status_code == r_people.status_code
+    assert r_projects.status_code == r_people.status_code
+    # The answer leaks nothing: no work entity name in a page of the key.
+    assert "Harbor Bridge" not in r_households.text
+    assert "Harbor Bridge" not in r_projects.text

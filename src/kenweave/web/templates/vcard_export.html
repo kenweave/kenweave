@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Export people to vCard</h1>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+<form method="get" action="/vcard" class="row">
+  <input class="input" type="search" name="q" value="{{ q }}" placeholder="Search by name or alias">
+  <select name="label" class="select narrow">
+    <option value="">All labels</option>
+    {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
+  </select>
+  <button class="btn btn-primary narrow">Search</button>
+</form>
+<p class="muted small">{{ total }} {{ 'person' if total == 1 else 'people' }}</p>
+<form method="post" action="/vcard">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="q" value="{{ q }}">
+  <input type="hidden" name="label" value="{{ label or '' }}">
+  <table class="table table-compact people-list">
+    {% for p in people %}
+    <tr>
+      <td><input type="checkbox" name="people" value="{{ p.id }}"></td>
+      <td dir="auto"><a href="/people/{{ p.id }}">{{ p.name or p.description or '(no name)' }}</a>
+        {% if not p.name and p.description %}<span class="muted small">no name yet</span>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td class="muted" colspan="2">No people found.</td></tr>
+    {% endfor %}
+  </table>
+  {% if total > cap %}
+  <p class="muted small">Narrow the search or the label: {{ total }} matches, the limit is {{ cap }}.</p>
+  {% endif %}
+  {% if pages > 1 %}
+  <p class="muted small">The check boxes count for this page only. Use the search or the label for a bigger group.</p>
+  {% endif %}
+  <div class="row">
+    <button class="btn btn-primary narrow">Export the checked people</button>
+    <button name="all" value="1" class="btn narrow">Export all matches</button>
+  </div>
+</form>
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a href="/vcard?q={{ q|urlencode }}&label={{ (label or '')|urlencode }}&page={{ page - 1 }}">Previous</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a href="/vcard?q={{ q|urlencode }}&label={{ (label or '')|urlencode }}&page={{ page + 1 }}">Next</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

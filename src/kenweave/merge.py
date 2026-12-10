@@ -15,7 +15,16 @@ from .scope import VISIBLE_CTE, Scope
 from .service import _audit, _params, _ref, _refuse_forgotten, _visible_entities
 
 REQUIRED_FIELDS = ("gender", "birthday", "channels", "relations", "notes")
-RESOLVABLE = ("name", "gender", "birthday", "description", "relations")
+RESOLVABLE = (
+    "name",
+    "given_name",
+    "middle_name",
+    "family_name",
+    "gender",
+    "birthday",
+    "description",
+    "relations",
+)
 _RELATION_FIELDS = ("qualifier", "role", "end_date", "source_id")
 
 
@@ -35,6 +44,9 @@ def _person_values(row: dict) -> dict[str, str | None]:
     birthday = row["birthday"].isoformat() if row["birthday"] else props.get("birthday_no_year")
     return {
         "name": row["name"],
+        "given_name": row["given_name"],
+        "middle_name": row["middle_name"],
+        "family_name": row["family_name"],
         "gender": row["gender"],
         "birthday": birthday,
         "description": props.get("description"),
@@ -47,7 +59,15 @@ def _field_conflicts(
     """Return the final value of each field and the conflicts that `resolve` does not settle."""
     final: dict[str, str | None] = {}
     conflicts: list[dict] = []
-    for field in ("name", "gender", "birthday", "description"):
+    for field in (
+        "name",
+        "given_name",
+        "middle_name",
+        "family_name",
+        "gender",
+        "birthday",
+        "description",
+    ):
         a, b = keep[field], merge[field]
         if a is None or b is None:
             final[field] = a if a is not None else b
@@ -237,6 +257,8 @@ def merge_person(
     snapshot = {
         "person": {k: (v.isoformat() if isinstance(v, dt.date) else v) for k, v in {
             "name": merge_row["name"], "gender": merge_row["gender"],
+            "given_name": merge_row["given_name"], "middle_name": merge_row["middle_name"],
+            "family_name": merge_row["family_name"],
             "birthday": merge_row["birthday"], "death_date": merge_row["death_date"],
             "contacted_on": merge_row["contact"], "properties": merge_row["properties"],
         }.items()},
@@ -295,8 +317,19 @@ def merge_person(
     # The merged record and the staying one can each have a vCard UID. The staying one wins.
     conn.execute(
         "UPDATE entities SET display_name = %s, gender = %s, birthday = %s, death_date = %s,"
-        " properties = %s, updated_at = now() WHERE id = %s",
-        (final["name"], final["gender"], birthday_date, death_date, Jsonb(keep_props), keep_id),
+        " given_name = %s, middle_name = %s, family_name = %s, properties = %s,"
+        " updated_at = now() WHERE id = %s",
+        (
+            final["name"],
+            final["gender"],
+            birthday_date,
+            death_date,
+            final["given_name"],
+            final["middle_name"],
+            final["family_name"],
+            Jsonb(keep_props),
+            keep_id,
+        ),
     )
     if contact_moved:
         conn.execute("UPDATE entities SET contacted_on = %s WHERE id = %s", (contact, keep_id))
