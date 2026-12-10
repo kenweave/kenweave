@@ -33,7 +33,7 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.2.0-rc1"
+RELEASE_TAG="v0.2.0"
 
 # The standard input of the two `docker compose run` calls. docker compose run keeps
 # stdin open, also with -T. When a script runs install.sh (for example a here
