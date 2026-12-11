@@ -5,6 +5,9 @@
 # runner. A public repo takes pull requests from anyone: a self-hosted runner would
 # run that code on the private server. Postgres is a service container, pinned by tag
 # and digest. A pull request may merge only when both jobs are green.
+#
+# The job audit also runs each week, because a new advisory can hit a pin that did
+# not change. The scheduled run skips the job test: the code did not change.
 
 name: CI
 
@@ -12,6 +15,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Each Monday at 05:00 UTC. GitHub sends an email when a scheduled run fails.
+    - cron: "0 5 * * 1"
   workflow_dispatch:
 
 permissions: {}
@@ -22,6 +28,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -115,8 +122,24 @@ jobs:
           .audit-venv/bin/pip install --no-cache-dir --no-deps -r requirements-audit.txt
 
       # --no-deps: the files pin every package, so pip-audit checks exactly these
-      # versions and resolves nothing.
+      # versions and resolves nothing. landing/requirements.txt holds the font tools
+      # of the landing site.
       - name: Check the pinned packages
         run: >-
           .audit-venv/bin/pip-audit --no-deps --disable-pip --progress-spinner off
           -r requirements.txt -r requirements-dev.txt -r requirements-audit.txt
+          -r landing/requirements.txt
+
+      # The npm packages are the lint tools of the landing site (package.json). They
+      # are not served, but they run in CI and on the machine of each developer.
+      # npm audit reads package-lock.json and needs no install.
+      # if: !cancelled(): run these steps also when the Python check failed, so one
+      # run reports both.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version-file: .node-version
+
+      - name: Check the npm packages
+        if: ${{ !cancelled() }}
+        run: npm audit
