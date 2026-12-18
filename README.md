@@ -26,7 +26,7 @@ The code does not have these yet. The [roadmap](ROADMAP.md) lists them in two gr
 * The read log of the agents, for 90 days.
 * The vCard export of one person or of a label.
 * The full JSON export of the store.
-* The users, the shared spaces and the hosted service.
+* The hosted service.
 
 To install Kenweave, follow the [install guide](docs/install.md). The guide is for a person and for an agent. The [tool list](docs/mcp-tools.md) describes each MCP tool.
 

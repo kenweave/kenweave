@@ -36,6 +36,7 @@ PARTIALS = ROOT / "partials"
 MD_TWIN = {
     "index.html": "index.md",
     "licensing.html": "licensing.md",
+    "features.html": "features.md",
     "privacy.html": "privacy.md",
     "contact.html": "contact.md",
 }

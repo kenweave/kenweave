@@ -40,22 +40,22 @@ TEXT_FILES = [
 ]
 
 # The HTML pages and their Markdown twins.
-PAGE_FILES = ["landing/index.html", "landing/licensing.html"]
-TWIN_FILES = ["landing/index.md", "landing/licensing.md"]
+PAGE_FILES = ["landing/index.html", "landing/licensing.html", "landing/features.html"]
+TWIN_FILES = ["landing/index.md", "landing/licensing.md", "landing/features.md"]
 
 # The planned features. A unit that names a feature must also carry the mark.
 # A feature that no file names is a bug in this check, not in the text.
+# More users and shared spaces left this list on 2026-12-18: the multi-user
+# build holds them, and the paid version names them without the mark.
 KNOWN_PLANNED = [
     "oauth 2.1",
     "read log",
     "vcard export",
     "full json export",
-    "shared spaces",
     "sso",
     "retention",
     "per-space client encryption",
     "managed cloud",
-    "more users",
 ]
 
 # A unit in the HTML: a table row, a list item or a paragraph.
@@ -121,7 +121,7 @@ def check_llms(files: dict[str, str], errors: list[str]) -> None:
         errors.append("landing/llms.txt: the index file is missing")
         return
     text = normalize(llms.read_text(encoding="utf-8"))
-    for name in ("index.md", "licensing.md", "privacy.md", "contact.md"):
+    for name in ("index.md", "licensing.md", "features.md", "privacy.md", "contact.md"):
         if name not in text:
             errors.append(f"landing/llms.txt: no line for {name}")
 

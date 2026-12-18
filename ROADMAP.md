@@ -12,7 +12,7 @@ The planned features of Kenweave, in two groups: the free core and the paid vers
 ## The paid version
 
 * **The audit summary.** It goes to the paid folder `ee/` and needs a license key.
-* **More users and agent keys.** A license key sets its own number of agent keys. The users and the shared spaces come with the multi-user design: the member roles, the share proposals and the per-user provenance.
+* **More users and agent keys.** A license key sets its own number of agent keys and the number of users. The users pages and the shared labels come with the license.
 * **The admin portals.** The family admin app, the system admin app and a self-serve invite page.
 * **Enterprise governance.** The long-retention audit log, external SSO and per-space client encryption.
 * **The managed cloud.** Hosted plans, automated backups, point-in-time recovery and support.
