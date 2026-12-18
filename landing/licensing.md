@@ -24,7 +24,7 @@ The free core holds up to 5 active agent keys. A person key and a disabled key d
 
 The paid version goes to the folder ee/, under the commercial license that comes with it. It needs a license key. The license key is a signed token. It holds the number of agent keys, the number of users and the end date. The check needs no network.
 
-The paid version holds three features: more users, shared labels and the audit log. Read about each paid feature on the [features page](https://kenweave.com/features.html).
+The paid version holds three features: more users, shared labels and the audit log. Read about each paid feature on the [features page](features.md).
 
 Planned in the paid version, with no dates: the admin portals and the managed cloud.
 Also planned: the long-retention audit log, external SSO and per-space client encryption.

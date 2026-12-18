@@ -1,6 +1,6 @@
 # Kenweave paid features
 
-The free core is free and runs on your own server. Three features come with a license key: more users, shared labels and the audit log.
+The free core runs on your own server, under the Apache-2.0 license. Three features come with a license key: more users, shared labels and the audit log.
 
 ## More users
 
