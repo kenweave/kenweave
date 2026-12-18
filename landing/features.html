@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kenweave | Paid Features</title>
+    <meta name="description" content="The three paid features of Kenweave: more users, shared labels and the audit log. They come with a license key, on request through the contact page.">
+    <link rel="canonical" href="https://kenweave.com/features.html">
+    <meta property="og:title" content="Kenweave | Paid Features">
+    <meta property="og:description" content="The three paid features of Kenweave: more users, shared labels and the audit log. They come with a license key.">
+    <meta property="og:url" content="https://kenweave.com/features.html">
+    <!-- partial:head -->
+    <link rel="stylesheet" href="design/tokens.css">
+    <link rel="stylesheet" href="design/components.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="alternate" type="text/markdown" href="features.md">
+    <link rel="preload" href="design/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="design/fonts/SpaceGrotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+    <script src="design/theme.js"></script>
+    <!-- Link previews (Open Graph): the same on every page. The per-page title,
+         description and URL are in each page, next to its <title>. -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Kenweave">
+    <meta property="og:image" content="https://kenweave.com/og-image.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Kenweave, the scoped people graph">
+    <meta name="twitter:card" content="summary_large_image">
+    <!-- /partial:head -->
+</head>
+<body>
+
+<div class="container">
+    <!-- partial:header -->
+    <header>
+        <a href="index.html" class="logo">
+            <img src="design/horizontal-logo-light.webp" alt="Kenweave" class="logo-img logo-light" width="640" height="226" loading="lazy">
+            <img src="design/horizontal-logo-dark.webp" alt="Kenweave" class="logo-img logo-dark" width="640" height="226" loading="lazy">
+        </a>
+        <div class="nav-links">
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="licensing.html">Open-Core</a>
+            <a href="contact.html">Contact</a>
+            <button type="button" class="theme-toggle" aria-label="Toggle Dark Mode">
+                <!-- Sun Icon -->
+                <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <!-- Moon Icon -->
+                <svg class="moon-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
+        </div>
+    </header>
+    <!-- /partial:header -->
+
+    <section class="hero hero-flush-top">
+        <div class="badge">Paid Features</div>
+        <h1 class="hero-title">The paid features of Kenweave.</h1>
+        <p class="lead">The free core runs on your own server, under the Apache-2.0 license. Three features come with a license key: more users, shared labels and the audit log.</p>
+    </section>
+
+    <div class="card mb-3">
+        <h2 id="users" class="mt-0">More users</h2>
+        <p>The free core holds one user. A license sets the number of users. With a license, the admin of the install adds users on the page All users. Each user gets a role, and the admin makes a one-time link for the first password. Each user logs in and holds their own keys.</p>
+        <p class="mb-0">This feature is part of the paid version. See <a href="licensing.html">the licensing page</a>. Get a license key through <a href="contact.html">the contact page</a>.</p>
+    </div>
+
+    <div class="card mb-3">
+        <h2 id="shared-labels" class="mt-0">Shared labels</h2>
+        <p>A shared label belongs to the install. Its members see the people of the label. With a license, the users share labels, invite members and change the roles of the members. An admin of the install or an admin of the label invites a user. The free core holds one user and private labels.</p>
+        <p class="mb-0">This feature is part of the paid version. See <a href="licensing.html">the licensing page</a>. Get a license key through <a href="contact.html">the contact page</a>.</p>
+    </div>
+
+    <div class="card mb-0">
+        <h2 id="audit" class="mt-0">The audit log</h2>
+        <p>The store writes an audit row for each change to the records, the relations, the labels and the keys. The audit rows stay in the free core, also without a license. With a license that holds the audit feature, the admin of the install reads the summary: the writes by day and by key. The admin opens a day and reads the rows of the day.</p>
+        <p class="mb-0">This feature is part of the paid version. See <a href="licensing.html">the licensing page</a>. Get a license key through <a href="contact.html">the contact page</a>.</p>
+    </div>
+
+    <!-- partial:footer -->
+    <footer class="site-footer">
+        <div class="footer-left">
+            <a href="index.html" class="logo">
+                <img src="design/stacked-logo-light.webp" alt="Kenweave" class="footer-logo logo-light" width="180" height="144" loading="lazy">
+                <img src="design/stacked-logo-dark.webp" alt="Kenweave" class="footer-logo logo-dark" width="180" height="144" loading="lazy">
+            </a>
+            <span class="footer-copy">Open-core people graph MCP. &copy; 2026 Kenweave.</span>
+        </div>
+        <div class="footer-links">
+            <a href="index.html">Overview</a>
+            <a href="licensing.html">Open-Core &amp; Licensing</a>
+            <a href="features.html">Features</a>
+            <a href="contact.html">Contact</a>
+            <a href="privacy.html">Privacy</a>
+            <a href="https://github.com/kenweave/kenweave" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+    </footer>
+    <!-- /partial:footer -->
+</div>
+
+</body>
+</html>

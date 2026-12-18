@@ -30,7 +30,7 @@ The free core holds up to 5 active agent keys. A person key and a disabled key d
 
 The plan has no dates. Planned in the free core: the OAuth 2.1 server with the passkey login, the read log for 90 days and the vCard export.
 The plan also holds the full JSON export as planned in the free core.
-The plan marks more users and the hosted service as planned in the paid version. See the licensing page.
+The plan marks the hosted service as planned in the paid version. The paid version holds more users, shared labels and the audit log. See the licensing page.
 
 ## Links
 
