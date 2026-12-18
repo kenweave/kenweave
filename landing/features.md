@@ -10,7 +10,7 @@ This feature is part of the paid version. See [the licensing page](licensing.md)
 
 ## Shared labels
 
-A shared label belongs to the install. Its members see the people of the label. With a license, the users share labels, invite members and change the roles of the members. An admin of the install or an admin of the label invites a user. The free core holds one user and private labels.
+The free core holds one user and private labels. With a license, the users share labels. The members of a shared label see the people of the label. An admin of the install or an admin of the label invites the members and changes their roles.
 
 This feature is part of the paid version. See [the licensing page](licensing.md). Get a license key through [the contact page](contact.md).
 
