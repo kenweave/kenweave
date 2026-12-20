@@ -34,6 +34,8 @@
 services:
   db:
     image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    # The host may reboot: Docker starts the container again with the policy.
+    restart: unless-stopped
     # The profile db. The normal install activates it with COMPOSE_PROFILES=db in the
     # .env. The --no-db install activates no profile, and the db service stays out.
     profiles:
@@ -56,7 +58,9 @@ services:
       retries: 30
 
   store:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.0@sha256:7aecce7f53b1bd2ac31b83b5d863f7e40a756e89a4b10fbcd9c5efa2a8a2998c}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.1@sha256:53c82cf0f44c9a0817c1da45669622967842e7e72b1af25e24082cf1de15e07f}
+    # The host may reboot: Docker starts the container again with the policy.
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -95,7 +99,9 @@ services:
 
   # The web app. It has a login (step 2). It listens on the host loopback address only.
   ui:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.0@sha256:7aecce7f53b1bd2ac31b83b5d863f7e40a756e89a4b10fbcd9c5efa2a8a2998c}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.1@sha256:53c82cf0f44c9a0817c1da45669622967842e7e72b1af25e24082cf1de15e07f}
+    # The host may reboot: Docker starts the container again with the policy.
+    restart: unless-stopped
     command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
     depends_on:
       db:
