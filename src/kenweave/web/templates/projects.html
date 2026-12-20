@@ -2,18 +2,39 @@
 {% block title %}Projects{% endblock %}
 {% block content %}
 <h1>Projects</h1>
+{% include "help/fold.html" %}
 <form method="get" action="/projects" class="row">
-  <select name="label" class="select narrow">
+  <select name="label" class="select label-filter">
     <option value="">All labels</option>
     {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
   </select>
   <button class="btn btn-primary narrow">Filter</button>
 </form>
 {% if scope.can_write %}<p><a href="/projects/new">Add a project</a></p>{% endif %}
+{% if projects %}
 <table class="table table-compact">
   {% for p in projects %}
   <tr><td dir="auto"><a href="/projects/{{ p.id }}">{{ p.name }}</a> <span class="muted small">{{ p.status or 'active' }}</span></td>
       <td class="muted">{% if p.members is not none %}{{ p.members }} {{ 'member' if p.members == 1 else 'members' }}{% endif %}</td></tr>
-  {% else %}<tr><td class="muted">No projects yet.</td></tr>{% endfor %}
+  {% endfor %}
 </table>
+{% else %}
+{# The empty states (step 2 of the help plan), as on the People page. The #}
+{# page holds the label filter only, so it holds no name-search text. #}
+{% if label %}
+<div class="card empty-state">
+  <p>No project holds this label. Try a different label.</p>
+  <p class="empty-state-actions"><a href="/projects">Show all projects</a></p>
+</div>
+{% elif scope.can_write %}
+<div class="card empty-state">
+  <p>Add a project to link the people who work on it.</p>
+  <p class="empty-state-actions"><a href="/projects/new">Add a project</a></p>
+</div>
+{% else %}
+<div class="card empty-state">
+  <p>Your labels hold no projects.</p>
+</div>
+{% endif %}
+{% endif %}
 {% endblock %}

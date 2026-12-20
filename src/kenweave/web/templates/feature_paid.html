@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{# The feature page of a paid item (the proposal of part 6 of the multi-user #}
+{# plan, step 7). The text is static and holds the same text for each install #}
+{# (the leak rule of the proposal). The links are plain links: the web app #}
+{# sends nothing to kenweave.com and loads nothing from it, and the CSP stays #}
+{# as it is. Step 4 of the help plan (2026-12-18) adds the link to the section #}
+{# of the feature on the features page of kenweave.com; the anchor is the slug #}
+{# of the feature. Only the install admin sees the page; a member gets the #}
+{# answer of a page that does not exist. #}
+{% block title %}{{ feature.title }}{% endblock %}
+{% block content %}
+<h1>{{ feature.title }}</h1>
+{% for line in feature.lines %}
+<p>{{ line }}</p>
+{% endfor %}
+<p class="muted">
+  See <a href="{{ license_page_url }}" target="_blank" rel="noopener">the licensing page</a>,
+  <a href="{{ features_page_url }}" target="_blank" rel="noopener">the features page</a>
+  and <a href="{{ contact_page_url }}" target="_blank" rel="noopener">the contact page</a>
+  of kenweave.com.
+</p>
+{% endblock %}

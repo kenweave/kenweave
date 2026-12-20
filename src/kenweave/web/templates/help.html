@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Help{% endblock %}
+{% block content %}
+{# The help index (step 1 of the help plan): the list of the guides of the #}
+{# install. The registry in kenweave/guides.py holds the titles, the short #}
+{# texts and the conditions of the paid features. The list needs no data of #}
+{# the store (the leak rule of the plan). #}
+<h1>Help</h1>
+<p class="muted">The help pages of the web app. Each page holds the steps of one task.</p>
+<ul class="help-list">
+  {% for g in guides %}
+  <li>
+    <a href="/help/{{ g.name }}">{{ g.title }}</a>
+    <span class="muted">{{ g.blurb }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

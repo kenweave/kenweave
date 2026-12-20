@@ -68,8 +68,9 @@ services:
       KENWEAVE_DB_NAME: people
       KENWEAVE_DB_USER: people
       KENWEAVE_DB_PASSWORD: people-dev
-      # A seed key with write access to all labels. Use it for a local run only.
-      KENWEAVE_UI_KEY: dev-key-ui
+      # Step 2: the web app has a login. The local run logs in with the seed user
+      # `owner` and the dev password of the seed (kenweave/seed.py). The seed is for
+      # development only.
     ports:
       - "127.0.0.1:8090:8090"
 

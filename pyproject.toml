@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kenweave"
-version = "0.2.0"
+version = "0.3.0-rc1"
 description = "The scoped people graph for AI agents, as an MCP server. Pre-alpha: in development."
 readme = "README.md"
 license = "Apache-2.0"
@@ -25,6 +25,8 @@ classifiers = [
 dependencies = [
     "annotated-types==0.8.0",
     "anyio==4.16.0",
+    "argon2-cffi==25.1.0",
+    "argon2-cffi-bindings==26.2.0",
     "attrs==26.1.0",
     "cffi==2.1.1",
     "click==8.5.0",
@@ -36,9 +38,11 @@ dependencies = [
     "Jinja2==3.1.6",
     "jsonschema==4.26.0",
     "jsonschema-specifications==2025.9.1",
+    "markdown-it-py==4.3.0",
     "MarkupSafe==3.0.4",
     "mcp==2.3.0",
     "mcp-types==2.3.0",
+    "mdurl==0.1.2",
     "opentelemetry-api==1.45.2",
     "psycopg==3.3.6",
     "psycopg-binary==3.3.6",
@@ -48,6 +52,7 @@ dependencies = [
     "pydantic_core==2.50.2",
     "PyJWT==2.15.1",
     "python-multipart==0.0.33",
+    "redis==8.2.0",
     "referencing==0.37.0",
     "rpds-py==2026.9.1",
     "sse-starlette==3.6.0",
@@ -99,6 +104,9 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 # The service layer uses assert to narrow the type of a row that SQL always returns.
 "src/kenweave/service.py" = ["S101"]
 "src/kenweave/keys.py" = ["S101"]
+"src/kenweave/users.py" = ["S101"]
+"src/kenweave/login.py" = ["S101"]
+"src/kenweave/members.py" = ["S101"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

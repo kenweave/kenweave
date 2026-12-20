@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>People</h1>
+{% include "help/fold.html" %}
 <form method="get" action="/" class="row">
   <input class="input" type="search" name="q" value="{{ q }}" placeholder="Search by name or alias">
-  <select name="label" class="select narrow">
+  <select name="label" class="select label-filter">
     <option value="">All labels</option>
     {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
   </select>
@@ -11,15 +12,63 @@
 </form>
 {% if scope.can_write %}<p><a href="/people/new">Add a person</a> · <a href="/import">Import vCard</a></p>{% endif %}
 <p><a href="/vcard">Export people to vCard</a></p>
+{% if total %}
+{# The count row shows when the store holds rows, also on a page after the #}
+{# last page (the review of PR 198). It stays out when the list is empty #}
+{# (the answer 5 of 2026-12-18): "0 people" above an empty state says the #}
+{# same thing two times. #}
 <p class="muted small">{{ total }} {{ 'person' if total == 1 else 'people' }}</p>
+{% endif %}
+{% if people %}
 <table class="table table-compact people-list">
+  {# The columns Labels and Household (the answer of 2026-12-18). The labels are #}
+  {# the labels of the key only. The household column is absent for a key that #}
+  {# cannot read the address group. Below 40rem the two columns hide. #}
+  <thead><tr><th scope="col">Name</th><th scope="col" class="col-extra">Labels</th>
+    {% if show_households %}<th scope="col" class="col-extra">Household</th>{% endif %}</tr></thead>
   {% for p in people %}
   <tr><td dir="auto"><a href="/people/{{ p.id }}">{{ p.name or p.description or '(no name)' }}</a>
-      {% if not p.name and p.description %}<span class="muted small">no name yet</span>{% endif %}</td></tr>
-  {% else %}
-  <tr><td class="muted">No people found.</td></tr>
+      {% if not p.name and p.description %}<span class="muted small">no name yet</span>{% endif %}</td>
+    <td class="col-extra muted" dir="auto">{{ p.labels | map(attribute='name') | join(', ') }}</td>
+    {% if show_households %}<td class="col-extra" dir="auto">{% for h in p.households %}{% if not loop.first %}, {% endif %}<a href="/households/{{ h.id }}">{{ h.name or '(no name)' }}</a>{% endfor %}</td>{% endif %}
+  </tr>
   {% endfor %}
 </table>
+{% elif total == 0 %}
+{# The empty states (step 2 of the help plan): one sentence and one or two #}
+{# actions in place of the table. The filter texts say what to try next, and #}
+{# the show-all link is plain and holds no query (the answer 5 of 2026-12-18). #}
+{# The read text is scope-bound, and no text says the store holds rows the #}
+{# user cannot see (the leak rule, the answers of 2026-12-18). A page after #}
+{# the last page holds no row, but the store holds rows: the state of an #}
+{# empty store would be wrong there (the review of PR 198), so the branch #}
+{# holds the empty states only when total is 0. #}
+{% if q and label %}
+<div class="card empty-state">
+  <p>No person has this name and this label. Try a part of the name or a different label.</p>
+  <p class="empty-state-actions"><a href="/">Show all people</a></p>
+</div>
+{% elif q %}
+<div class="card empty-state">
+  <p>No person has this name or alias. Try a part of the name.</p>
+  <p class="empty-state-actions"><a href="/">Show all people</a></p>
+</div>
+{% elif label %}
+<div class="card empty-state">
+  <p>No person holds this label. Try a different label.</p>
+  <p class="empty-state-actions"><a href="/">Show all people</a></p>
+</div>
+{% elif scope.can_write %}
+<div class="card empty-state">
+  <p>Add the first person, or import your contacts.</p>
+  <p class="empty-state-actions"><a href="/people/new">Add a person</a> · <a href="/import">Import vCard</a></p>
+</div>
+{% else %}
+<div class="card empty-state">
+  <p>Your labels hold no people.</p>
+</div>
+{% endif %}
+{% endif %}
 {% if pages > 1 %}
 <div class="pager">
   {% if page > 1 %}<a href="/?q={{ q|urlencode }}&label={{ (label or '')|urlencode }}&page={{ page - 1 }}">Previous</a>{% endif %}

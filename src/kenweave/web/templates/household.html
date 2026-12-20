@@ -1,7 +1,9 @@
 {% extends "base.html" %}
+{% macro source_mark(m) -%}<span class="muted small" title="Source of the value">{{ source_kind_labels.get(m.kind, m.kind) }}{% if m.proposed %}, proposed{% endif %}</span>{%- endmacro %}
 {% block title %}{{ place.name }}{% endblock %}
 {% block content %}
 <h1 dir="auto">{{ place.name }}</h1>
+{% include "help/fold.html" %}
 <p class="muted">{{ place.category or 'place' }}</p>
 {% if place.address %}
 <p dir="auto">{{ place.address.street }}{% if place.address.unit %} (unit {{ place.address.unit }}){% endif %}<br>{{ place.address.postal_code }} {{ place.address.city }}<br>{{ place.address.country_name or place.address.country }}</p>
@@ -39,11 +41,16 @@
 <table class="table table-compact">
   {% for n in notes %}
   <tr><td class="muted small nowrap">{{ n.date }}</td>
-      <td dir="auto">{{ n.text }}
+      <td dir="auto">{{ n.text }}{% set m = note_marks.get(n.id) %}{% if m %} {{ source_mark(m) }}{% endif %}
         {% set aud = audiences.get(n.id, []) %}{% if aud %}<div class="muted small">Audience: {% for l in all_labels if l.id in aud %}{{ l.name }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
         {% if n.source %}<div class="muted small">from {% if n.source.type == 'person' %}<a href="/people/{{ n.source.id }}" dir="auto">{{ n.source.name or n.source.description }}</a>{% else %}{{ n.source.name or n.source.description }}{% endif %}</div>{% endif %}
       </td>
-      <td>{% if scope.can_write %}{# A delete is permanent, so a first click only opens the button. #}<details class="inline"><summary class="quiet">Delete…</summary>
+      <td>{% if scope.can_write %}<details class="inline"><summary class="quiet">Edit text…</summary>
+        <form method="post" action="/notes/{{ n.id }}/text" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households/{{ place.id }}">
+        <textarea class="textarea" name="text" rows="3" required dir="auto" aria-label="Text of the note">{{ n.text }}</textarea>
+        <button class="btn btn-secondary">Save the text</button></form></details>
+        {# A delete is permanent, so a first click only opens the button. #}<details class="inline"><summary class="quiet">Delete…</summary>
         <form method="post" action="/notes/{{ n.id }}/delete" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="next" value="/households/{{ place.id }}">
         <button class="btn btn-danger">Delete this note</button></form></details>

@@ -4,6 +4,7 @@ The web routes commit their writes, so this module has a database of its own.
 """
 
 import datetime as dt
+import hashlib
 import re
 import uuid
 from urllib.parse import quote
@@ -13,15 +14,17 @@ import pytest
 from psycopg.rows import dict_row
 from starlette.testclient import TestClient
 
-from kenweave import importer, keys, seed, service, vcard
+from kenweave import importer, keys, login, members, seed, service, users, vcard
 from kenweave.db import make_pool
 from kenweave.migrate import migrate
 from kenweave.scope import authenticate, hash_key
 from kenweave.seed import DEV_KEYS
 from kenweave.web import security
-from kenweave.web.app import build_ui_app
+from kenweave.web.app import HERE, build_ui_app, static_url
 
-from .conftest import World, _fresh_database
+from .conftest import ROOT, World, _fresh_database, login_as, make_key, web_user
+
+STATIC = HERE / "static"
 
 HOST = "127.0.0.1:8090"
 ORIGIN = f"http://{HOST}"
@@ -43,9 +46,28 @@ def pool(world):
     pool.close()
 
 
+def _webtest_cache(pool) -> dict[str, tuple[str, str]]:
+    """The cache of the webtest users of one pool. The cache lives on the pool
+    object: two modules with two pools and two databases do not share entries.
+    A module-level cache broke the full run of 2026-12-15: a file that imports
+    make_client logged in with its own pool and filled the cache of this module
+    with users that exist only in its own database."""
+    cache: dict[str, tuple[str, str]] | None = getattr(pool, "_webtest_cache", None)
+    if cache is None:
+        cache = {}
+        pool._webtest_cache = cache
+    return cache
+
+
 def make_client(pool, key: str | None = DEV_KEYS["ui"], **kw) -> TestClient:
-    app = build_ui_app(pool, key, hosts=(HOST, "localhost:8090"), **kw)
-    return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    # Step 2: the web app acts through sessions. The client logs in as a user
+    # whose web key copies the scope of the given key.
+    app = build_ui_app(pool, hosts=(HOST, "localhost:8090"), **kw)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    if key is not None:
+        login_name, password = web_user(pool, key, _webtest_cache(pool))
+        login_as(client, login_name, password, ORIGIN)
+    return client
 
 
 @pytest.fixture(scope="module")
@@ -116,6 +138,43 @@ def test_households_pages(client, world):
     assert '<p class="muted">None.</p>' in html
 
 
+def test_households_page_searches_by_name(client, world):
+    # A part of the name of a place finds it, and a small typo still finds it
+    # (the fuzzy search of find_place).
+    found = client.get("/households?q=Linden").text
+    assert "Linden Street 4" in found and "Park Road 9" not in found
+    typo = client.get("/households?q=Lindn").text
+    assert "Linden Street 4" in typo
+    # A search together with a label gives only the places that have that label:
+    # the daycare place stays with the daycare label, and the family place of a
+    # search leaves with it.
+    kept = client.get(f"/households?q=Gym&label={world.ids['label:daycare']}").text
+    assert "Fit Gym" in kept
+    left = client.get(f"/households?q=Street&label={world.ids['label:daycare']}").text
+    assert "Linden Street 4" not in left
+    assert "No household or place has this name and this label." in left
+    # A search that finds nothing shows the empty state of the name search
+    # (step 2 of the help plan).
+    none = client.get("/households?q=Zzqqx").text
+    assert "No household or place has this name." in none
+    assert "Linden Street 4" not in none
+    # A page without a search still lists the places, as before.
+    assert "Linden Street 4" in client.get("/households").text
+
+
+def test_households_search_leak_rule(pool, world):
+    # Leak rule: a key that cannot see a place does not find it with a search.
+    leak = make_client(pool, DEV_KEYS["leak"])
+    html = leak.get("/households?q=Linden").text
+    assert "Linden Street 4" not in html
+    assert "No household or place has this name." in html
+    # The key sees no place at all. The page without a search shows the empty
+    # state of the write access (step 2 of the help plan), so the search text
+    # only shows with a search.
+    html = leak.get("/households").text
+    assert "Add a household for a family, or a place such as a school." in html
+
+
 def test_the_person_page_shows_the_last_contact(client, pool, world):
     # The last contact of the page is the same day as last_contact in get_person, in the
     # top table after Labels. A person without a contact shows a dash. A key that does not
@@ -135,15 +194,13 @@ def test_the_person_page_shows_the_last_contact(client, pool, world):
             "last_contact"
         )
         assert day == "2026-06-01"
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-            " VALUES ('noprops', %s, 'read', NULL, %s::text[])",
-            (hash_key(key), ["relations"]),
-        )
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id)"
-            " SELECT k.id, l.id FROM keys k JOIN entities l"
-            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'noprops'"
+        make_key(
+            conn,
+            "noprops",
+            world.ids["user:owner"],
+            key_hash=hash_key(key),
+            fields=["relations"],
+            labels=[world.ids["label:family"]],
         )
         conn.commit()
         try:
@@ -177,15 +234,13 @@ def test_the_person_page_shows_the_enrichment_source_mark(client, pool, world):
     assert "web, proposed" in html
     # A key that does not see the field group properties sees no mark.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-            " VALUES ('noenr', %s, 'read', NULL, %s::text[])",
-            (hash_key(key), ["relations"]),
-        )
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id)"
-            " SELECT k.id, l.id FROM keys k JOIN entities l"
-            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'noenr'"
+        make_key(
+            conn,
+            "noenr",
+            world.ids["user:owner"],
+            key_hash=hash_key(key),
+            fields=["relations"],
+            labels=[world.ids["label:family"]],
         )
         conn.commit()
         try:
@@ -217,15 +272,13 @@ def test_the_person_page_shows_the_source_mark_of_each_note(client, pool, world)
             linked_ids=[jan],
             source={"kind": "web", "url": "https://harbor-bridge.example.org"},
         )["note"]["id"]
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-            " VALUES ('nonote', %s, 'read', NULL, %s::text[])",
-            (hash_key(key), ["relations"]),
-        )
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id)"
-            " SELECT k.id, l.id FROM keys k JOIN entities l"
-            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'nonote'"
+        make_key(
+            conn,
+            "nonote",
+            world.ids["user:owner"],
+            key_hash=hash_key(key),
+            fields=["relations"],
+            labels=[world.ids["label:family"]],
         )
         conn.commit()
         try:
@@ -258,15 +311,13 @@ def test_the_households_page_hides_the_address_without_the_field(pool, world):
     # A key that sees the family places but has no address field group.
     key = "noaddr-test-key"
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-            " VALUES ('noaddr', %s, 'read', NULL, %s::text[])",
-            (hash_key(key), ["relations"]),
-        )
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id)"
-            " SELECT k.id, l.id FROM keys k JOIN entities l"
-            " ON l.type = 'label' AND l.display_name = 'family' WHERE k.name = 'noaddr'"
+        make_key(
+            conn,
+            "noaddr",
+            world.ids["user:owner"],
+            key_hash=hash_key(key),
+            fields=["relations"],
+            labels=[world.ids["label:family"]],
         )
         conn.commit()
         try:
@@ -326,7 +377,9 @@ def test_add_person_with_everything_and_audit(client, world):
             "SELECT k.name FROM audit_log a JOIN keys k ON k.id = a.key_id WHERE a.target_id = %s",
             (pid,),
         ).fetchall()
-    assert {r["name"] for r in row} == {"ui"}
+    # Step 2: the session acts through the web key of the user, so the audit rows
+    # hold the web key, not the old ui key.
+    assert {r["name"] for r in row} == {"web"}
 
 
 def test_edit_person(client):
@@ -993,14 +1046,21 @@ def test_multi_export_refuses_more_than_the_cap(client, pool, world):
         label = conn.execute(
             "INSERT INTO entities (type, display_name) VALUES ('label', 'bulk-test') RETURNING id"
         ).fetchone()["id"]
+        # The label needs an owner, as every label has: the key of migration 0032
+        # holds the user of the key, and the key can use a private label only when
+        # the user owns it (the guard on key_labels, migration 0032).
         conn.execute(
-            "INSERT INTO keys (name, key_hash, access, fields) VALUES (%s, %s, %s, %s)",
-            ("bulk-test", hash_key(raw), "read", ["relations", "gender"]),
+            "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+            (label, world.ids["user:owner"]),
         )
-        key = conn.execute("SELECT id FROM keys WHERE key_hash = %s", (hash_key(raw),)).fetchone()[
-            "id"
-        ]
-        conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key, label))
+        make_key(
+            conn,
+            "bulk-test",
+            world.ids["user:owner"],
+            key_hash=hash_key(raw),
+            fields=["relations", "gender"],
+            labels=[label],
+        )
         people = conn.execute(
             "INSERT INTO entities (type, display_name) SELECT 'person', 'Bulk Person ' || g::text"
             " FROM generate_series(1, 501) AS g RETURNING id"
@@ -1061,22 +1121,43 @@ def test_bad_csrf_token_on_the_vcard_export(client):
     assert r.status_code == 403
 
 
-# --- no key ------------------------------------------------------------------------------
+# --- the login ----------------------------------------------------------------------------
 
 
-def test_no_key_and_a_disabled_key_show_the_help_page(pool, world):
-    for key in (None, "ps_not_a_key"):
-        r = make_client(pool, key).get("/")
-        assert r.status_code == 503 and "keys add" in r.text
+def test_no_session_goes_to_the_login_page(pool, world):
+    # Step 2, Q4: the help page of the old web app key is gone. A request
+    # without an open session goes to /login with a 303, with the path of the
+    # request in `next` (the build of 2026-12-16), so the login goes back to
+    # the page. The app has no key header any more, so a key value of the old
+    # days changes nothing.
+    anonymous = make_client(pool, None)
+    r = anonymous.get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/"
+    r = anonymous.get("/people/new")
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/people/new"
+
+
+def test_a_disabled_user_loses_the_session_at_the_next_request(pool, world):
+    # Part 3: a disabled user loses each session at the next request.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        keys.add_label(conn, "tmp")
-        k = keys.add_key(conn, "temp-ui", "read", ["tmp"], [])
+        user_id = users.add_user(conn, login="lockme", full_name="Lock Me")
+        conn.execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (login.hash_password(seed.DEV_PASSWORD), user_id),
+        )
         conn.commit()
-    assert make_client(pool, k).get("/").status_code == 200
+    client = TestClient(
+        build_ui_app(pool, hosts=(HOST, "localhost:8090")),
+        base_url=ORIGIN,
+        follow_redirects=False,
+    )
+    login_as(client, "lockme", seed.DEV_PASSWORD, ORIGIN)
+    assert client.get("/").status_code == 200
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        keys.disable_key(conn, "temp-ui")
+        users.disable_user(conn, "lockme")
         conn.commit()
-    assert make_client(pool, k).get("/").status_code == 503
+    r = client.get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/"
 
 
 # --- browser safety ----------------------------------------------------------------------
@@ -1183,14 +1264,13 @@ def test_the_audience_of_the_code_note_is_set_in_the_web_app(client, world):
 
     key = f"k-{uuid.uuid4()}"
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-            " VALUES (%s, %s, 'read', NULL, %s::text[]) RETURNING id",
-            (key, hash_key(key), ["relations", "notes"]),
-        ).fetchone()
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-            (row["id"], world.ids["label:daycare"]),
+        make_key(
+            conn,
+            key,
+            world.ids["user:owner"],
+            key_hash=hash_key(key),
+            fields=["relations", "notes"],
+            labels=[world.ids["label:daycare"]],
         )
         conn.commit()
         scope = authenticate(conn, key)
@@ -1308,10 +1388,22 @@ def test_response_headers(client, pool):
     # and then the Origin check refuses every form (found on a Linux server on 2026-11-17).
     assert r.headers["referrer-policy"] == "same-origin"
     assert r.headers["cache-control"] == "no-store"
-    # A fresh client gets the cookie on its first response.
-    fresh = make_client(pool).get("/")
-    assert "httponly" in fresh.headers["set-cookie"].lower()
-    assert "samesite=strict" in fresh.headers["set-cookie"].lower()
+    # An anonymous client gets the bootstrap cookie on the login page (step 2).
+    anon = make_client(pool, None).get("/login")
+    assert "httponly" in anon.headers["set-cookie"].lower()
+    assert "samesite=strict" in anon.headers["set-cookie"].lower()
+    # The login response sets the session cookie (step 2): HttpOnly, SameSite=Strict.
+    login_name, password = web_user(pool, DEV_KEYS["ui"], _webtest_cache(pool))
+    form = make_client(pool, None)
+    tok = re.search(r'name="csrf_token" value="([0-9a-f]+)"', form.get("/login").text).group(1)
+    logged_in = form.post(
+        "/login",
+        data={"csrf_token": tok, "login_name": login_name, "password": password},
+        headers={"Origin": ORIGIN},
+    )
+    assert logged_in.status_code == 303
+    assert "httponly" in logged_in.headers["set-cookie"].lower()
+    assert "samesite=strict" in logged_in.headers["set-cookie"].lower()
     # The refusals have the headers too.
     bad = TestClient(client.app, base_url="http://evil.example").get("/")
     assert bad.status_code == 400 and "x-frame-options" in bad.headers
@@ -1322,13 +1414,51 @@ def test_static_files_and_no_inline_script_or_style_in_pages(client):
         assert "text/css" in client.get(f"/static/{name}").headers["content-type"]
     assert client.get("/static/design/theme.js").status_code == 200
     assert client.get("/static/design/fonts/Inter-latin.woff2").status_code == 200
-    for path in ("/", "/people/new", "/import", "/households"):
+    for path in (
+        "/",
+        "/people/new",
+        "/import",
+        "/households",
+        "/help",
+        "/help/get-started",
+        "/keys",
+        "/vcard",
+    ):
         html = client.get(path).text
         # The CSP blocks inline script and inline style. A page has only <script src=...>.
         assert "<script>" not in html
         assert 'style="' not in html
         assert 'onclick="' not in html
-        assert '<script src="/static/design/theme.js">' in html
+        assert re.search(r'<script src="/static/design/theme\.js\?v=[0-9a-f]{12}">', html)
+
+
+def test_each_static_link_carries_the_mark_of_its_content(client):
+    # A proxy can cache the static files for hours (Nginx Proxy Manager with "Cache
+    # Assets" on, 2026-12-17). The mark follows the content of the file, so a deploy
+    # that changes a file changes its address, and no cache gives the old copy.
+    html = client.get("/").text
+    links = re.findall(r'(?:href|src)="(/static/[^"?]+)\?v=([0-9a-f]+)"', html)
+    assert {path for path, _ in links} == {
+        "/static/design/theme.js",
+        "/static/design/tokens.css",
+        "/static/design/components.css",
+        "/static/web.css",
+        "/static/design/horizontal-logo-light.webp",
+        "/static/design/horizontal-logo-dark.webp",
+    }
+    # No static link of the page goes out without a mark.
+    assert not re.search(r'(?:href|src)="/static/[^"?]+"', html)
+    for path, mark in links:
+        file = STATIC / path.removeprefix("/static/")
+        assert mark == hashlib.sha256(file.read_bytes()).hexdigest()[:12]
+        # The address with the mark serves the file.
+        answer = client.get(f"{path}?v={mark}")
+        assert answer.status_code == 200 and answer.content == file.read_bytes()
+
+
+def test_static_url_refuses_a_path_outside_the_static_folder():
+    with pytest.raises(ValueError):
+        static_url("../app.py")
 
 
 def test_household_country_list_code_and_error(client, world):
@@ -1512,7 +1642,15 @@ def test_note_delete_hidden_and_unknown_look_the_same(client, pool, world):
     ids = world.ids
     # A write key that sees the family, not Dana. For it the note is hidden.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        k = keys.add_key(conn, "note-del", "write", ["family"], ["notes", "relations"], "family")
+        k = keys.add_key(
+            conn,
+            "note-del",
+            "write",
+            ["family"],
+            ["notes", "relations"],
+            "family",
+            user_id=world.ids["user:owner"],
+        )
         conn.commit()
     writer = make_client(pool, k)
     hidden = post(writer, f"/notes/{ids['note_both']}/delete", {"next": "/"})
@@ -1535,7 +1673,15 @@ def test_place_page_shows_the_notes_of_the_place(client, pool, world):
     assert f'name="next" value="/households/{place}"' in html
     # A key that cannot see Dana does not see the note that links her (the note rule).
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        k = keys.add_key(conn, "place-notes", "read", ["family"], ["notes", "relations"], "family")
+        k = keys.add_key(
+            conn,
+            "place-notes",
+            "read",
+            ["family"],
+            ["notes", "relations"],
+            "family",
+            user_id=world.ids["user:owner"],
+        )
         conn.execute(
             "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)"
             " ON CONFLICT DO NOTHING",
@@ -1631,7 +1777,7 @@ def test_a_household_note_writes_an_audit_row(client, world):
             "  WHERE nl.entity_id = %s AND n.text = %s)",
             (hid, text),
         ).fetchone()
-    assert row is not None and row["name"] == "ui"
+    assert row is not None and row["name"] == "web"
 
 
 def test_person_page_has_the_end_button_and_no_events(client, world):
@@ -1770,10 +1916,11 @@ def test_the_projects_list_shows_the_seeded_project(pool, world):
     # are absent from the list, and the count is one.
     assert "1 member" in html
     assert "Dana" not in html
-    # A key that does not hold the label work sees no project.
+    # A key that does not hold the label work sees no project. The page shows
+    # the empty state of the write access (step 2 of the help plan).
     ui_html = make_client(pool).get("/projects").text
     assert "Harbor Bridge" not in ui_html
-    assert "No projects yet." in ui_html
+    assert "Add a project to link the people who work on it." in ui_html
 
 
 def test_project_new_form_and_create(pool, world):
@@ -2272,108 +2419,143 @@ def _count_label_entities(world, label) -> int:
         ).fetchone()["n"]
 
 
-def test_admin_index_links_to_the_keys_page_and_the_labels_index(client):
-    html = client.get("/admin").text
-    assert '<a href="/keys">Keys</a>' in html
-    assert '<a href="/labels">Labels</a>' in html
+@pytest.mark.skipif(
+    not (ROOT / "ee").is_dir(),
+    reason="the paid features need the ee/ folder, which this build does not hold",
+)
+def test_the_admin_index_is_gone_and_the_settings_menu_holds_the_links(client, world):
+    # The menus build of 2026-12-16: the page /admin is gone, and the GET gives
+    # the plain 404. The Settings menu replaces it.
+    assert client.get("/admin").status_code == 404
+    # The seed world holds the owner only, and the item "All keys" shows with
+    # more than one user (the addendum): the test makes a second user, as the
+    # menu test of test_nav_menus.py does. The test does not depend on an
+    # earlier test of this file: under pytest-xdist every worker holds its own
+    # database copy, and the order of the file is not the order of the run.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        users.add_user(conn, login=f"extra-{uuid.uuid4().hex[:6]}", full_name="Extra User")
+        conn.commit()
+    html = client.get("/").text
+    assert '<a href="/admin/labels/shared">All shared labels</a>' in html
+    assert '<a href="/admin/keys">All keys</a>' in html
 
 
-def test_keys_page_lists_the_keys_without_the_value_or_the_hash(pool):
+def test_keys_page_lists_the_own_keys_without_the_value_or_the_hash(pool):
+    # Step 4: the page My keys lists the own keys in full: name, access, kind,
+    # state, labels, default label and field groups. No user column: every row
+    # belongs to the user of the page.
     html = make_client(pool).get("/keys").text
     assert "<code>ui</code>" in html
     assert "family" in html and "daycare" in html
     assert "active" in html
-    assert "<th>Role</th>" in html
+    assert "<th>Field groups</th>" in html
     assert DEV_KEYS["ui"] not in html
     assert hash_key(DEV_KEYS["ui"]) not in html
-    # Scope rule: network_bot holds only work, and the web key holds no work. The name of the
-    # label does not show, so the page does not say which labels exist (leak rule).
-    assert not re.search(r"\bwork\b", html)
-    assert "labels not visible to this key" in html
+    # Step 4: the own list shows the labels the user can use. work is a private
+    # label of the owner, so it shows for network-bot, which holds it.
+    assert re.search(r"\bwork\b", html)
 
 
-def test_the_keys_list_has_no_forms_and_links_the_name(pool, monkeypatch):
-    # The list keeps only the Make-a-key form. The per-key forms moved to the page of
-    # the key, so the selects no longer cut their text off.
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_the_keys_list_has_no_forms_and_links_the_name(pool):
+    # Step 4: the list keeps only the Make-a-key form; the own keys need no
+    # setting (the answer 1 of the build). The per-key forms sit on the page of
+    # the key.
     html = make_client(pool).get("/keys").text
     assert "Make a key" in html
-    for action in (
-        "role",
-        "kind",
-        "person",
-        "grant",
-        "revoke",
-        "enable",
-        "disable",
-        "requester-key",
-    ):
-        assert f"/admin/keys/family-bot/{action}" not in html
-    assert "<th>Field groups</th>" not in html and "<th>Public key</th>" not in html
+    assert 'action="/keys"' in html
+    for action in ("person", "grant", "revoke", "enable", "disable", "options"):
+        assert f"/keys/family-bot/{action}" not in html
+    assert "<th>Public key</th>" not in html
     # The name links to the page of the key.
     assert '<a href="/keys/family-bot"><code>family-bot</code></a>' in html
 
 
-def test_the_key_page_shows_each_card(pool, monkeypatch):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_the_key_page_shows_each_card(pool):
+    # Step 4: the page of an own key. The forms post to /keys/{name}/..., and the
+    # kind and the requester key stay with an admin of the install (the answer 4).
     c = make_client(pool)
     html = c.get("/keys/family-bot").text
     assert "<code>family-bot</code>" in html
-    assert '<a href="/keys">All the keys</a>' in html
-    # Role and kind: two selects with full text, and their forms.
-    assert "Role and kind" in html
-    role_select = re.search(r'<select class="select" id="role".*?</select>', html, re.DOTALL)
-    # family_bot has the kind agent: the role select offers member only, as the list did.
-    assert "member" in role_select.group(0) and "admin" not in role_select.group(0)
-    # ui has the kind person: the role select offers admin too.
-    ui_page = c.get("/keys/ui").text
-    role_select = re.search(r'<select class="select" id="role".*?</select>', ui_page, re.DOTALL)
-    assert "admin" in role_select.group(0)
-    kind_select = re.search(r'<select class="select" id="kind".*?</select>', html, re.DOTALL)
-    assert "agent" in kind_select.group(0) and "person" in kind_select.group(0)
-    assert "/admin/keys/family-bot/role" in html and "/admin/keys/family-bot/kind" in html
-    # Person: the select with the keep and clear options of the list.
-    assert "Person" in html and "/admin/keys/family-bot/person" in html
+    assert '<a href="/keys">My keys</a>' in html
+    # Kind: data only, with the note about the admin. No form and no admin URL.
+    assert "<dt>Kind</dt>" in html
+    assert "/admin/keys/" not in html
+    # Person: the select with the keep and clear options; the list holds the
+    # persons the user can see.
+    assert "Person" in html and "/keys/family-bot/person" in html
     # Labels: the labels of the key as pills, each with its own Revoke button, in one
     # row that wraps.
     assert '<span class="pill">family</span>' in html
     assert '<span class="pill">daycare</span>' in html
-    assert html.count("/admin/keys/family-bot/revoke") == 2
+    assert html.count("/keys/family-bot/revoke") == 2
     assert '<div class="pill-row">' in html
-    # The Grant form lists only the labels of the page key that the key does not hold.
-    # family_bot holds both, so there is no label left to grant: the form hides and a short
-    # text shows.
-    assert "/admin/keys/family-bot/grant" not in html
-    assert "No label left to grant." in html
-    # network_bot holds none of the labels of the page key: the form lists both, without the
-    # labels the key already holds.
-    network_bot = c.get("/keys/network-bot").text
-    assert "/admin/keys/network-bot/grant" in network_bot
-    grant = re.search(r'<select class="select" id="grant".*?</select>', network_bot, re.DOTALL)
+    # The grant form lists the labels the user can use and the key does not hold:
+    # family-bot holds family and daycare, so work is left.
+    assert "/keys/family-bot/grant" in html
+    grant = re.search(r'<select class="select" id="grant".*?</select>', html, re.DOTALL)
     assert grant is not None
-    assert "family" in grant.group(0) and "daycare" in grant.group(0)
-    assert "work" not in grant.group(0)
-    # The requester proof: no public key of family_bot, and the form to set one.
-    assert "Requester proof" in html and "No public key" in html
-    assert "/admin/keys/family-bot/requester-key" in html
-    # Access, default label and field groups as a dl.
+    assert "work" in grant.group(0)
+    assert "family" not in grant.group(0) and "daycare" not in grant.group(0)
+    # network-bot holds work: the grant lists family and daycare, without work.
+    network_bot = c.get("/keys/network-bot").text
+    grant2 = re.search(r'<select class="select" id="grant".*?</select>', network_bot, re.DOTALL)
+    assert grant2 is not None
+    assert "family" in grant2.group(0) and "daycare" in grant2.group(0)
+    assert "work" not in grant2.group(0)
+    # Access, default label and field groups as a dl, with the options form and the
+    # default label form.
     assert "<dt>Access</dt>" in html and "<dt>Default label</dt>" in html
     assert "<dt>Field groups</dt>" in html
-    # State: Disable or Enable, in its own card at the bottom, with btn-danger for
-    # Disable.
+    assert "/keys/family-bot/options" in html and "/keys/family-bot/default" in html
+    # State: Disable, in its own card at the bottom, with btn-danger.
     assert "The key is active." in html
-    assert "/admin/keys/family-bot/disable" in html and "btn-danger" in html
+    assert "/keys/family-bot/disable" in html and "btn-danger" in html
+    # The requester proof moved to the admin page: the owner page shows no public
+    # key and no fingerprint.
+    assert "Requester proof" not in html and "requester-key" not in html
 
 
-def test_the_key_page_hides_the_labels_the_key_does_not_hold(pool, monkeypatch):
-    # network_bot holds only work, and the web key holds no work: the name of the label does
-    # not show, also on the page of the key (leak rule).
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_the_key_page_shows_the_labels_the_user_can_use(pool):
+    # Step 4: the page shows the labels the user can use, not the labels of the
+    # web key (the build of step 4). work is a private label of the owner, so it
+    # shows for the own keys, also for network-bot, whose default label is work.
     html = make_client(pool).get("/keys/network-bot").text
-    assert not re.search(r"\bwork\b", html)
-    assert "No labels that this key sees." in html
-    # The default label of network_bot is work: the row of the dl shows the mark.
-    assert "not visible to this key" in html
+    assert re.search(r"\bwork\b", html)
+    assert "No labels that this key sees." not in html
+    assert "you cannot use now" not in html
+
+
+def test_the_keys_pages_show_the_lost_default_marker(pool, monkeypatch, world):
+    # Plan line 99: a key that lost its default label because a membership ended is
+    # read-only until a new default label is set, and the keys pages show this. The
+    # test sets the marker in SQL and restores the key in the finally block.
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    conn = psycopg.connect(world.conninfo, row_factory=dict_row)
+    try:
+        before = conn.execute(
+            "SELECT access, default_label_id FROM keys"
+            " WHERE name = 'family-bot'"
+            " AND user_id = (SELECT id FROM users WHERE login_name = 'owner')"
+        ).fetchone()
+        conn.execute(
+            "UPDATE keys SET access = 'read', default_label_id = NULL, default_lost = true"
+            " WHERE name = 'family-bot'"
+            " AND user_id = (SELECT id FROM users WHERE login_name = 'owner')"
+        )
+        conn.commit()
+        c = make_client(pool)
+        assert "lost: read-only until a new default label" in c.get("/keys").text
+        page = c.get("/keys/family-bot").text
+        assert "lost its default label because a membership ended" in page
+    finally:
+        conn.execute(
+            "UPDATE keys SET access = %s, default_label_id = %s, default_lost = false"
+            " WHERE name = 'family-bot'"
+            " AND user_id = (SELECT id FROM users WHERE login_name = 'owner')",
+            (before["access"], before["default_label_id"]),
+        )
+        conn.commit()
+        conn.close()
 
 
 def test_the_key_page_of_an_unknown_key_gives_404(pool):
@@ -2393,44 +2575,79 @@ def test_each_key_post_redirects_to_the_key_page(pool, monkeypatch, world):
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
     c = make_client(pool)
     jan = str(world.ids["jan"])
-    r = post(c, "/admin/keys/family-bot/grant", {"label": "daycare"})
+    r = post(c, "/keys/family-bot/grant", {"label": "daycare"})
     assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_granted"
-    r = post(c, "/admin/keys/family-bot/revoke", {"label": "daycare"})
+    r = post(c, "/keys/family-bot/revoke", {"label": "daycare"})
     assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_revoked"
-    r = post(c, "/admin/keys/family-bot/disable", {})
+    r = post(c, "/keys/family-bot/disable", {})
     assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_disabled"
-    r = post(c, "/admin/keys/family-bot/enable", {})
+    r = post(c, "/keys/family-bot/enable", {})
     assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_enabled"
-    r = post(c, "/admin/keys/family-bot/role", {"role": "member"})
-    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_role_set"
-    r = post(c, "/admin/keys/family-bot/kind", {"kind": "person"})
-    assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_kind_set"
-    assert post(c, "/admin/keys/family-bot/kind", {"kind": "agent"}).status_code == 303
-    r = post(c, "/admin/keys/family-bot/person", {"person_id": jan})
+    # The role form and its route are gone (migration 0030).
+    assert post(c, "/keys/family-bot/role", {"role": "member"}).status_code == 404
+    # The kind and the requester key moved to the admin routes by ID (the answer 5
+    # of the build of step 4): the owner page holds no form for them.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        kid = str(conn.execute("SELECT id FROM keys WHERE name = 'family-bot'").fetchone()["id"])
+    r = post(c, f"/admin/keys/{kid}/kind", {"kind": "person"})
+    assert r.status_code == 303 and r.headers["location"] == f"/admin/keys/{kid}?done=key_kind_set"
+    assert post(c, f"/admin/keys/{kid}/kind", {"kind": "agent"}).status_code == 303
+    # The person form stays with the owner, by name.
+    r = post(c, "/keys/family-bot/person", {"person_id": jan})
     assert r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_person_set"
-    r = post(c, "/admin/keys/family-bot/person", {"person_id": ""})
+    r = post(c, "/keys/family-bot/person", {"person_id": ""})
     assert (
         r.status_code == 303 and r.headers["location"] == "/keys/family-bot?done=key_person_cleared"
     )
-    # The public key of the requester proof: the set and the clear.
+    # The public key of the requester proof: the admin sets and clears it, by ID.
     pub = base64.b64encode(
         Ed25519PrivateKey.generate().public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     ).decode()
-    r = post(c, "/admin/keys/family-bot/requester-key", {"public_key": pub})
+    r = post(c, f"/admin/keys/{kid}/requester-key", {"public_key": pub})
     assert (
         r.status_code == 303
-        and r.headers["location"] == "/keys/family-bot?done=key_requester_key_set"
+        and r.headers["location"] == f"/admin/keys/{kid}?done=key_requester_key_set"
     )
-    # The page shows the public key and the fingerprint of it.
-    page = c.get("/keys/family-bot").text
-    assert f"<code>{pub}</code>" in page
-    assert "<dt>Fingerprint</dt>" in page
-    assert post(c, "/admin/keys/family-bot/requester-key", {"public_key": ""}).status_code == 303
-    # The notice shows on the page of the key, with the message of the done value.
-    html = c.get("/keys/family-bot?done=key_requester_key_set").text
+    # The admin page shows the set state; the value stays in the bot config. The
+    # owner page shows no public key and no fingerprint.
+    page = c.get(f"/admin/keys/{kid}").text
+    assert "A public key is set." in page
+    owner_page = c.get("/keys/family-bot").text
+    assert pub not in owner_page and "Fingerprint" not in owner_page
+    assert post(c, f"/admin/keys/{kid}/requester-key", {"public_key": ""}).status_code == 303
+    # The notice shows on the page, with the message of the done value.
+    html = c.get(f"/admin/keys/{kid}?done=key_requester_key_set").text
     assert "The public key of the key is set." in html
     # Restore the world: the revoke above removed the daycare label of family_bot.
-    assert post(c, "/admin/keys/family-bot/grant", {"label": "daycare"}).status_code == 303
+    assert post(c, "/keys/family-bot/grant", {"label": "daycare"}).status_code == 303
+
+
+def test_the_labels_index_shows_the_kind_and_the_role_of_the_user(client, world):
+    # Step 3: the index shows the kind of each label, and the role of the user in a
+    # shared label. The seed labels are private; the shared label of the owner shows
+    # "shared" with its role. The test removes the label in the finally block.
+    html = client.get("/labels").text
+    assert "<th>Kind</th>" in html
+    assert "private" in html
+    conn = psycopg.connect(world.conninfo, row_factory=dict_row)
+    club = None
+    try:
+        owner = str(
+            conn.execute("SELECT id FROM users WHERE login_name = 'owner'").fetchone()["id"]
+        )
+        club = members.add_shared_label(conn, "club", owner)
+        conn.commit()
+        html = client.get("/labels").text
+        assert "club" in html
+        assert "shared" in html and "(admin)" in html
+    finally:
+        if club is not None:
+            conn.execute("DELETE FROM key_labels WHERE label_id = %s", (club,))
+            conn.execute("DELETE FROM label_members WHERE label_id = %s", (club,))
+            conn.execute("DELETE FROM label_access WHERE label_id = %s", (club,))
+            conn.execute("DELETE FROM entities WHERE id = %s", (club,))
+            conn.commit()
+        conn.close()
 
 
 def test_labels_index_lists_the_labels_of_the_key_with_the_visible_count(client, world):
@@ -2538,27 +2755,31 @@ def test_the_policy_page_of_a_label(pool, monkeypatch, world):
     assert "number of days" in r.text
 
 
-def test_admin_writes_off_hides_the_forms_and_refuses_posts(client, monkeypatch):
+def test_admin_writes_off_hides_the_label_forms_and_refuses_label_posts(client, monkeypatch):
     monkeypatch.delenv("KENWEAVE_UI_ADMIN_WRITES", raising=False)
-    assert "Make a key" not in client.get("/keys").text
+    # Step 4: the keys page belongs to every user; the own keys need no setting
+    # (the answer 1 of the build). The label forms stay behind the setting.
+    assert "Make a key" in client.get("/keys").text
     assert "Make a label" not in client.get("/labels").text
     r = post(client, "/admin/labels", {"name": "off-test"})
     assert r.status_code == 403
     assert "KENWEAVE_UI_ADMIN_WRITES=1" in r.text
 
 
-def test_make_a_key_shows_the_value_one_time(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_make_a_key_shows_the_value_one_time(pool, world):
+    # Step 4: the form posts to /keys and asks the password again (the answer 2).
+    # The kind is agent: the form has no kind field (the answer 3).
     c = make_client(pool)
     r = post(
         c,
-        "/admin/keys",
+        "/keys",
         {
             "name": "admin-web-key",
             "access": "read",
             "labels": "family",
             "fields": "relations",
             "default_label": "",
+            "password": seed.DEV_PASSWORD,
         },
     )
     assert r.status_code == 200
@@ -2584,26 +2805,39 @@ def test_make_a_key_shows_the_value_one_time(pool, monkeypatch, world):
     assert value not in " ".join(str(r) for r in rows)
 
 
-def test_admin_writes_change_the_key_and_write_audit_rows(pool, monkeypatch, world):
+def test_owner_writes_change_the_key_and_write_audit_rows(pool, monkeypatch, world):
+    # Step 4: the owner changes the own keys with the session only (the answer 1):
+    # no role, no setting, no write access of the web key. The app reads the
+    # setting at the build: the client comes after the setenv, because the label
+    # form at the end of the test stays behind it.
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
     c = make_client(pool)
     r = post(
         c,
-        "/admin/keys",
-        {"name": "audit-web-key", "access": "read", "labels": "family,daycare", "fields": ""},
+        "/keys",
+        {
+            "name": "audit-web-key",
+            "access": "read",
+            "labels": "family,daycare",
+            "fields": "",
+            "password": seed.DEV_PASSWORD,
+        },
     )
     value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
-    assert post(c, "/admin/keys/audit-web-key/grant", {"label": "daycare"}).status_code == 303
-    assert post(c, "/admin/keys/audit-web-key/revoke", {"label": "daycare"}).status_code == 303
-    assert post(c, "/admin/keys/audit-web-key/disable", {}).status_code == 303
+    assert post(c, "/keys/audit-web-key/grant", {"label": "daycare"}).status_code == 303
+    assert post(c, "/keys/audit-web-key/revoke", {"label": "daycare"}).status_code == 303
+    assert post(c, "/keys/audit-web-key/disable", {}).status_code == 303
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         assert authenticate(conn, value) is None
-    assert post(c, "/admin/keys/audit-web-key/enable", {}).status_code == 303
+    assert post(c, "/keys/audit-web-key/enable", {}).status_code == 303
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         assert authenticate(conn, value) is not None
+    # The label form stays behind the setting (the labels page of step 2); the
+    # setting is on from the build of the client above.
     assert post(c, "/admin/labels", {"name": "circle-web"}).status_code == 303
-    # The new label is granted to the key of the page in the same transaction: it shows
-    # in the index and in the grant selects of the keys page at once.
+    # Step 2: the new label goes to the web key of the page in the same transaction
+    # (the hook of keys.add_label): it shows in the index and in the grant selects
+    # of the keys page at once.
     assert "circle-web" in c.get("/labels").text
     assert "circle-web" in c.get("/keys").text
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
@@ -2626,81 +2860,148 @@ def test_admin_writes_change_the_key_and_write_audit_rows(pool, monkeypatch, wor
     assert by_tool["disable_key"] == ("update", "key", key_id)
     assert by_tool["enable_key"] == ("update", "key", key_id)
     assert by_tool["add_label"] == ("create", "entity", label_id)
-    # The grant of the new label to the key of the page is audited too.
+    # The grant of the new label to the web key of the page is audited too (step 2:
+    # the session acts through the web key).
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         row = conn.execute(
             "SELECT new_values FROM audit_log WHERE tool = 'grant_labels'"
-            " AND new_values->>'name' = 'ui'"
+            " AND new_values->>'name' = 'web'"
             " AND new_values->'labels' @> %s::jsonb",
             ('["circle-web"]',),
         ).fetchone()
     assert row is not None and "circle-web" in row["new_values"]["labels"]
-    # Restore the world: the circle-web label would stay on the page key and show in the
-    # grant selects of the later tests.
-    assert post(c, "/admin/keys/ui/revoke", {"label": "circle-web"}).status_code == 303
-
-
-def _make_read_admin_key(world) -> str:
-    """A key with read access and the role admin, for the gate tests."""
-    value = "ps_test_read_admin"
+    # Restore the world: the circle-web label would stay on the web key and show in
+    # the grant selects of the later tests. The web key has no manual change, so the
+    # test cleans it with direct SQL.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
-            " VALUES ('read-admin', %s, 'read', 'admin', 'person', NULL, '{}') RETURNING id",
-            (hash_key(value),),
-        ).fetchone()
         conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-            (row["id"], world.ids["label:family"]),
+            "DELETE FROM key_labels WHERE key_id = (SELECT id FROM keys WHERE is_web_key"
+            " AND user_id = (SELECT id FROM users WHERE login_name = 'owner'))"
+            " AND label_id = (SELECT id FROM entities WHERE type = 'label'"
+            " AND display_name = 'circle-web')"
         )
-    return value
+        conn.commit()
 
 
-def test_a_member_key_gets_no_admin_pages(pool, monkeypatch, world):
+def test_a_member_key_gets_the_own_page_and_no_admin_pages(pool, monkeypatch, world):
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
     c = make_client(pool, DEV_KEYS["reader"])
-    assert c.get("/admin").status_code == 403
+    # The menus build of 2026-12-16: the page /admin is gone; the GET gives the
+    # plain 404. The admin list gives the gate answer.
+    assert c.get("/admin").status_code == 404
+    assert c.get("/admin/keys").status_code == 403
     # The gate is the role, not the access. The error says the role, not the access.
-    assert "role admin" in c.get("/admin").text
-    assert "write access" not in c.get("/admin").text
-    assert c.get("/keys").status_code == 403
-    assert c.get("/keys/family-bot").status_code == 403
-    assert c.get("/labels").status_code == 403
-    assert c.get(f"/labels/{world.ids['label:family']}").status_code == 403
-    r = post(
-        c,
-        "/admin/keys",
-        {"name": "ro-web-key", "access": "read", "labels": "family", "fields": ""},
-    )
-    assert r.status_code == 403
-    assert post(c, "/admin/keys/family-bot/grant", {"label": "daycare"}).status_code == 403
-    assert post(c, "/admin/keys/family-bot/revoke", {"label": "daycare"}).status_code == 403
-    assert post(c, "/admin/keys/family-bot/enable", {}).status_code == 403
-    assert post(c, "/admin/keys/family-bot/disable", {}).status_code == 403
-    assert post(c, "/admin/keys/family-bot/role", {"role": "admin"}).status_code == 403
-    assert post(c, "/admin/labels", {"name": "ro-label"}).status_code == 403
-    # The menu hides the word Admin for a member key.
-    assert "/admin" not in c.get("/").text
-    # An admin key still sees the word.
-    assert "/admin" in make_client(pool).get("/").text
-
-
-def test_a_read_admin_key_opens_the_pages_but_cannot_write(pool, world):
-    c = make_client(pool, _make_read_admin_key(world))
-    # The role opens the pages, also for a key with read access.
-    assert c.get("/admin").status_code == 200
-    assert c.get("/keys").status_code == 200
+    assert "role admin" in c.get("/admin/keys").text
+    assert "write access" not in c.get("/admin/keys").text
+    # Step 4: the page My keys belongs to every user. The member sees the own
+    # keys (the web key card), and no key of the store: family-bot belongs to the
+    # owner and gives the answer of an unknown key (the answer 6).
+    keys_page = c.get("/keys")
+    assert keys_page.status_code == 200
+    assert "family-bot" not in keys_page.text
+    assert "Your web key" not in keys_page.text
+    assert c.get("/keys/family-bot").status_code == 404
+    # The answer 1 of the menus build (2026-12-16): the page Labels belongs to
+    # every user, and the rows are bound to the scope. The reader key holds
+    # daycare only: family gives not_found (the leak rule of the page), and the
+    # form "Make a label" and the policy link stay for an admin of the install.
     assert c.get("/labels").status_code == 200
-    assert "/admin" in c.get("/").text
-    # The writes still need write access. The error says the access, not the role.
+    assert "daycare" in c.get("/labels").text
+    assert "Make a label" not in c.get("/labels").text
+    assert c.get(f"/labels/{world.ids['label:family']}").status_code == 404
+    own = c.get(f"/labels/{world.ids['label:daycare']}")
+    assert own.status_code == 200
+    assert "/policy" not in own.text
+    # The make-key form refuses a label the member cannot use, with the error of
+    # an unknown label (the leak rule of step 4).
     r = post(
         c,
-        "/admin/keys",
-        {"name": "ro-admin-key", "access": "read", "labels": "family", "fields": ""},
+        "/keys",
+        {
+            "name": "ro-web-key",
+            "access": "read",
+            "labels": "family",
+            "fields": "",
+            "password": seed.DEV_PASSWORD,
+        },
     )
-    assert r.status_code == 403
-    assert "write access" in r.text
-    assert post(c, "/admin/keys/family-bot/role", {"role": "admin"}).status_code == 403
+    assert r.status_code == 400
+    assert "does not exist" in r.text
+    # The key routes of the store give the error of an unknown name, and the admin
+    # routes refuse the member, also with the writes on. The admin list takes GET
+    # only: a POST to it gives 405.
+    assert post(c, "/admin/keys", {}).status_code == 405
+    assert post(c, "/keys/family-bot/grant", {"label": "daycare"}).status_code == 400
+    assert post(c, "/keys/family-bot/revoke", {"label": "daycare"}).status_code == 400
+    assert post(c, "/keys/family-bot/enable", {}).status_code == 400
+    assert post(c, "/keys/family-bot/disable", {}).status_code == 400
+    assert post(c, "/admin/labels", {"name": "ro-label"}).status_code == 403
+    # The menus build: the member sees the user menu and no Settings menu, and
+    # the word /admin shows nowhere for the member.
+    member_home = c.get("/").text
+    assert '<details class="menu" name="navmenu">' in member_home
+    assert "Settings" not in member_home
+    assert "/admin" not in member_home
+    # An admin key sees the Settings menu.
+    assert "Settings" in make_client(pool).get("/").text
+
+
+def test_a_read_only_session_manages_the_own_keys(pool, world):
+    # Step 4, the answer 1: the own keys need the session only, with no role, no
+    # KENWEAVE_UI_ADMIN_WRITES and no write access of the web key. The reader key
+    # has read access, and its session user holds the role member.
+    c = make_client(pool, DEV_KEYS["reader"])
+    r = post(
+        c,
+        "/keys",
+        {
+            "name": "ro-made-key",
+            "access": "read",
+            "labels": "daycare",
+            "fields": "",
+            "password": seed.DEV_PASSWORD,
+        },
+    )
+    assert r.status_code == 200
+    value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        assert authenticate(conn, value) is not None
+    # The admin pages stay closed: the session user holds the role member. The
+    # page /admin is gone (the menus build of 2026-12-16): the GET gives 404.
+    assert c.get("/admin").status_code == 404
+    # And the writes of the admin pages stay behind the role and the setting.
+    assert post(c, "/admin/labels", {"name": "ro-label"}).status_code == 403
+
+
+def test_an_agent_key_of_an_admin_user_gets_403_on_the_admin_pages(pool, monkeypatch, world):
+    # The rule of part 1 of the key-kind plan lives in the scope now (migration
+    # 0030): the user of the world holds the role admin, but a key of the kind agent
+    # never opens an admin page, whatever the role of its user is. Step 4: the
+    # session of the agent key reaches the page My keys (the own keys), and no
+    # admin page.
+    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    value = "ps_agent_admin_user"
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        make_key(
+            conn,
+            "agent-admin-key",
+            world.ids["user:owner"],
+            access="read",
+            key_hash=hash_key(value),
+            kind="agent",
+            fields=[],
+            labels=[world.ids["label:family"]],
+        )
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, value)
+        assert scope is not None and scope.role == "member"
+    c = make_client(pool, value)
+    assert c.get("/admin").status_code == 404
+    assert c.get("/admin/keys").status_code == 403
+    assert "role admin" in c.get("/admin/keys").text
+    # The own keys page: the session acts through the web key of the new webtest
+    # user, with the scope of the agent key (family, read).
+    assert c.get("/keys").status_code == 200
 
 
 def test_the_logo_links_to_the_landing_site(pool):
@@ -2710,91 +3011,90 @@ def test_the_logo_links_to_the_landing_site(pool):
     assert 'target="_blank" rel="noopener"' in html
 
 
-def test_admin_sits_in_the_right_part_of_the_bar(pool):
+def test_the_menus_sit_in_the_right_part_of_the_bar(pool, world):
+    # The menus build of 2026-12-16: the right part of the bar holds the user
+    # menu, the Settings menu for an admin of the install, and the theme toggle.
+    # The item "All keys" shows only with more than one user, and the seed world
+    # holds the owner only. The test makes the second user itself, as the test of
+    # the Settings menu above does. Without it the test passed only when an
+    # earlier test of the same worker had made a user: the CI run of PR 205 on
+    # 2026-12-18 failed in this way.
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        users.add_user(conn, login=f"extra-{uuid.uuid4().hex[:6]}", full_name="Extra User")
+        conn.commit()
     html = make_client(pool).get("/").text
     right = html[html.index('class="navbar-end"') :]
-    assert '<a href="/admin">Admin</a>' in right
-    assert 'class="key"' in right
-    # The word is gone from the left menu.
+    assert "<summary" in right
+    assert "Settings" in right
+    assert '<a href="/keys">My keys</a>' in right
+    assert '<a href="/admin/keys">All keys</a>' in right
+    # The left menu keeps the data pages only: the words moved into the menus.
     left = html[: html.index('class="navbar-end"')]
-    assert "/admin" not in left
-    # A read-only key sees no word at all.
+    for word in ("/admin", "/keys", "/labels/shared", "/password"):
+        assert word not in left
+    # A read-only key sees the mark in the trigger, and no Settings menu.
     ro = make_client(pool, DEV_KEYS["reader"]).get("/").text
-    assert "/admin" not in ro
-    # The word follows the role, not the access: family_bot has write access and the
-    # role member, so the word is hidden too.
-    ro = make_client(pool, DEV_KEYS["family-bot"]).get("/").text
-    assert "/admin" not in ro
+    assert "(read only)" in ro
+    assert "Settings" not in ro
+    # The menu follows the role, not the access: family_bot has write access and
+    # the role member, so it sees no Settings menu either.
+    fb = make_client(pool, DEV_KEYS["family-bot"]).get("/").text
+    assert "Settings" not in fb
 
 
-def test_the_key_forms_depend_on_the_setting(pool, monkeypatch):
+def test_the_key_forms_do_not_depend_on_the_setting(pool, monkeypatch):
+    # Step 4, the answer 1: the own key forms work with the session only. The
+    # setting stays behind the admin actions on the keys of another user.
     monkeypatch.delenv("KENWEAVE_UI_ADMIN_WRITES", raising=False)
     html = make_client(pool).get("/keys").text
-    assert "<form" not in html
-    assert "Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on." in html
-    assert "Make a key" not in html
-    # The key page has no forms either, but the read-only cards show.
-    key_page = make_client(pool).get("/keys/family-bot").text
-    assert "<form" not in key_page
-    assert "Role and kind" in key_page and "State" in key_page
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
-    html = make_client(pool).get("/keys").text
     assert "Make a key" in html
-    # The list keeps no per-key form: the forms sit on the page of the key.
-    for action in (
-        "role",
-        "kind",
-        "person",
-        "grant",
-        "revoke",
-        "enable",
-        "disable",
-        "requester-key",
-    ):
-        assert f"/admin/keys/family-bot/{action}" not in html
     key_page = make_client(pool).get("/keys/family-bot").text
-    for action in ("role", "kind", "person", "revoke", "disable", "requester-key", "default"):
-        assert f"/admin/keys/family-bot/{action}" in key_page
-    # The grant form is on the page of a key that does not hold a label of the page
-    # key: family_bot holds both, network_bot holds none.
-    assert "/admin/keys/family-bot/grant" not in key_page
-    assert "/admin/keys/network-bot/grant" in make_client(pool).get("/keys/network-bot").text
-
-
-def test_the_web_refuses_to_revoke_the_default_label(pool, monkeypatch, world):
+    for action in ("person", "grant", "revoke", "default", "options", "disable"):
+        assert f"/keys/family-bot/{action}" in key_page
+    # The kind and the requester forms stay with an admin of the install.
+    assert "/kind" not in key_page
+    assert "requester-key" not in key_page
+    # With the setting on, the own page does not change.
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+    key_page = make_client(pool).get("/keys/family-bot").text
+    for action in ("person", "grant", "revoke", "default", "options", "disable"):
+        assert f"/keys/family-bot/{action}" in key_page
+
+
+def test_the_web_refuses_to_revoke_the_default_label(pool, world):
     c = make_client(pool)
     r = post(
         c,
-        "/admin/keys",
+        "/keys",
         {
             "name": "default-web-key",
             "access": "write",
             "labels": "family,daycare",
             "fields": "relations",
             "default_label": "family",
+            "password": seed.DEV_PASSWORD,
         },
     )
     assert r.status_code == 200
-    r = post(c, "/admin/keys/default-web-key/revoke", {"label": "family"})
+    r = post(c, "/keys/default-web-key/revoke", {"label": "family"})
     assert r.status_code == 400
     # The error names the fix: change the default label first.
     assert "Change the default label first" in r.text
     assert "kenweave keys default" in r.text
 
 
-def test_the_web_changes_the_default_label_of_a_key(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_the_web_changes_the_default_label_of_a_key(pool, world):
     c = make_client(pool)
     r = post(
         c,
-        "/admin/keys",
+        "/keys",
         {
             "name": "default-label-web-key",
             "access": "write",
             "labels": "family,daycare",
             "fields": "",
             "default_label": "family",
+            "password": seed.DEV_PASSWORD,
         },
     )
     assert r.status_code == 200
@@ -2810,7 +3110,7 @@ def test_the_web_changes_the_default_label_of_a_key(pool, monkeypatch, world):
         return row["display_name"]
 
     # The control on the key page sets the other label the key holds.
-    r = post(c, "/admin/keys/default-label-web-key/default", {"label": "daycare"})
+    r = post(c, "/keys/default-label-web-key/default", {"label": "daycare"})
     assert r.status_code == 303
     assert default_of("default-label-web-key") == "daycare"
     # The audit row, as the other key changes.
@@ -2827,179 +3127,111 @@ def test_the_web_changes_the_default_label_of_a_key(pool, monkeypatch, world):
     assert row["action"] == "update" and row["target_type"] == "key"
     assert str(row["target_id"]) == key_id
     assert row["new_values"]["default_label"] == "daycare"
-    # A label the key does not hold is refused, and the default stays.
-    r = post(c, "/admin/keys/default-label-web-key/default", {"label": "work"})
+    # A label the key does not hold is refused, and the default stays. work is a
+    # label the user can use, but this key does not hold it.
+    r = post(c, "/keys/default-label-web-key/default", {"label": "work"})
     assert r.status_code == 400
     assert "does not hold the label" in r.text
     assert default_of("default-label-web-key") == "daycare"
     # A key that writes needs a default label, so the clear is refused.
-    r = post(c, "/admin/keys/default-label-web-key/default", {"label": ""})
+    r = post(c, "/keys/default-label-web-key/default", {"label": ""})
     assert r.status_code == 400
     assert "needs a default label" in r.text
 
 
-def test_make_a_key_with_the_admin_role(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_make_a_key_from_the_form_gives_it_to_the_page_user(pool, world):
+    # Step 4: the form makes a key for the user of the page (migration 0030), and
+    # the kind is agent (the answer 3: the page makes agent keys only). The page
+    # user is `owner` with the role admin; an agent key of that user gets the role
+    # member in its scope (migration 0030).
     c = make_client(pool)
-    # The form without the kind gives the default agent, and the role admin is refused.
     r = post(
         c,
-        "/admin/keys",
+        "/keys",
         {
-            "name": "admin-refused-web-key",
+            "name": "form-web-key",
             "access": "read",
             "labels": "family",
             "fields": "",
-            "role": "admin",
-        },
-    )
-    assert r.status_code == 400
-    assert "kind agent cannot get the role admin" in r.text
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        assert (
-            conn.execute("SELECT 1 FROM keys WHERE name = 'admin-refused-web-key'").fetchone()
-            is None
-        )
-    # The same form with the kind person makes the key with the role.
-    r = post(
-        c,
-        "/admin/keys",
-        {
-            "name": "admin-role-web-key",
-            "access": "read",
-            "labels": "family",
-            "fields": "",
-            "role": "admin",
-            "kind": "person",
+            "password": seed.DEV_PASSWORD,
         },
     )
     assert r.status_code == 200
     value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
-    # The role is live at the next call.
+    # The kind and the user are live at the next call.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         scope = authenticate(conn, value)
-        assert scope is not None and scope.role == "admin"
-    # The audit row holds the role and the kind, and no value.
+        assert scope is not None and scope.kind == "agent" and scope.role == "member"
+    # The audit row holds the user and the kind, and no value.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         row = conn.execute(
             "SELECT new_values FROM audit_log WHERE tool = 'add_key'"
-            " AND new_values->>'name' = 'admin-role-web-key'"
+            " AND new_values->>'name' = 'form-web-key'"
         ).fetchone()
-    assert row["new_values"]["role"] == "admin"
-    assert row["new_values"]["kind"] == "person"
+    assert row["new_values"]["user"] == "owner"
+    assert row["new_values"]["kind"] == "agent"
     assert value not in str(row)
 
 
-def test_the_role_form_changes_the_role_and_writes_an_audit_row(pool, monkeypatch, world):
+def test_the_admin_kind_form_changes_the_kind_and_writes_an_audit_row(pool, monkeypatch, world):
+    # Step 4, the answer 4: the kind stays with an admin of the install, on the
+    # restricted page of the key, by ID (the answer 5).
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
     c = make_client(pool)
-    r = post(
-        c,
-        "/admin/keys",
-        {
-            "name": "role-web-key",
-            "access": "read",
-            "labels": "family",
-            "fields": "",
-            "kind": "person",
-        },
-    )
-    assert r.status_code == 200
-    value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
-    # The form leaves the role at member when the field is empty.
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        scope = authenticate(conn, value)
-        assert scope is not None and scope.role == "member"
-    # A key of the kind agent cannot get the role admin, through the form either.
-    # network_bot holds the kind agent, the default.
-    r = post(c, "/admin/keys/network-bot/role", {"role": "admin"})
-    assert r.status_code == 400
-    assert "kind agent cannot get the role admin" in r.text
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        scope = authenticate(conn, DEV_KEYS["network-bot"])
-        assert scope is not None and scope.role == "member"
-    assert post(c, "/admin/keys/role-web-key/role", {"role": "admin"}).status_code == 303
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        scope = authenticate(conn, value)
-        assert scope is not None and scope.role == "admin"
-        row = conn.execute(
-            "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_role'"
-            " AND old_values->>'name' = 'role-web-key'"
-        ).fetchone()
-    assert row["old_values"] == {"name": "role-web-key", "role": "member"}
-    assert row["new_values"] == {"role": "admin"}
-    # A key that does not exist is the same as a role that does not exist.
-    r = post(c, "/admin/keys/no-such-key/role", {"role": "admin"})
-    assert r.status_code == 400
-    assert "No key named" in r.text
-    r = post(c, "/admin/keys/role-web-key/role", {"role": "boss"})
-    assert r.status_code == 400
-    assert "The role must be member or admin." in r.text
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        scope = authenticate(conn, value)
-        assert scope is not None and scope.role == "admin"
-
-
-def test_the_kind_form_changes_the_kind_and_writes_an_audit_row(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
-    c = make_client(pool)
+        kid = str(conn.execute("SELECT id FROM keys WHERE name = 'network-bot'").fetchone()["id"])
     # network_bot is a key of the kind agent with the role member: both ways are open.
-    assert post(c, "/admin/keys/network-bot/kind", {"kind": "person"}).status_code == 303
+    assert post(c, f"/admin/keys/{kid}/kind", {"kind": "person"}).status_code == 303
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         row = conn.execute("SELECT kind FROM keys WHERE name = 'network-bot'").fetchone()
         assert row["kind"] == "person"
-        row = conn.execute(
+        rows = conn.execute(
             "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_kind'"
             " AND old_values->>'name' = 'network-bot'"
         ).fetchall()
-    assert row[-1]["old_values"] == {"name": "network-bot", "kind": "agent"}
-    assert row[-1]["new_values"] == {"kind": "person"}
+    assert rows[-1]["old_values"] == {"name": "network-bot", "kind": "agent"}
+    assert rows[-1]["new_values"] == {"kind": "person"}
     # The way back to agent, and the audit row of it.
-    assert post(c, "/admin/keys/network-bot/kind", {"kind": "agent"}).status_code == 303
+    assert post(c, f"/admin/keys/{kid}/kind", {"kind": "agent"}).status_code == 303
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         rows = conn.execute(
             "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_kind'"
             " AND old_values->>'name' = 'network-bot' ORDER BY at"
         ).fetchall()
     assert rows[-1]["new_values"] == {"kind": "agent"}
-    # ui holds the kind person and the role admin: the kind agent is refused.
-    r = post(c, "/admin/keys/ui/kind", {"kind": "agent"})
-    assert r.status_code == 400
-    assert "role admin" in r.text
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        scope = authenticate(conn, DEV_KEYS["ui"])
-        assert scope is not None and scope.role == "admin"
-        row = conn.execute("SELECT kind FROM keys WHERE name = 'ui'").fetchone()
-        assert row["kind"] == "person"
+    # The owner page holds no kind form.
+    assert "/kind" not in c.get("/keys/network-bot").text
     # A key that does not exist, and a kind that does not exist.
-    r = post(c, "/admin/keys/no-such-key/kind", {"kind": "agent"})
+    r = post(c, f"/admin/keys/{uuid.uuid4()}/kind", {"kind": "agent"})
     assert r.status_code == 400
-    assert "No key named" in r.text
-    r = post(c, "/admin/keys/network-bot/kind", {"kind": "bot"})
+    assert "No key with this ID" in r.text
+    r = post(c, f"/admin/keys/{kid}/kind", {"kind": "bot"})
     assert r.status_code == 400
     assert "The kind must be person or agent." in r.text
 
 
-def test_the_role_form_refuses_the_key_of_the_page(pool, monkeypatch, world):
+def test_the_role_route_is_gone(pool, monkeypatch, world):
+    # The role lives on the user now (migration 0030): the role form and its route
+    # are gone. The CLI `users role` takes their place, and the role of the page key
+    # does not change here.
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
     c = make_client(pool)
-    r = post(c, "/admin/keys/ui/role", {"role": "member"})
-    assert r.status_code == 400
-    # The error points to the CLI. The role of the key of the page does not change.
-    assert "Change the role of this key with the CLI." in r.text
+    assert post(c, "/admin/keys/ui/role", {"role": "member"}).status_code == 404
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         scope = authenticate(conn, DEV_KEYS["ui"])
         assert scope is not None and scope.role == "admin"
 
 
-def test_the_keys_page_sets_and_clears_the_person_with_an_audit_row(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_the_keys_page_sets_and_clears_the_person_with_an_audit_row(pool, world):
+    # Step 4: the person form lives on the page of the own key (the answer 4 of
+    # the build): the owner sets and clears the person of network-bot with the
+    # session only, no role and no setting.
     c = make_client(pool)
     jan = str(world.ids["jan"])
-    r = post(c, "/admin/keys/network-bot/person", {"person_id": jan})
+    r = post(c, "/keys/network-bot/person", {"person_id": jan})
     assert r.status_code == 303 and "key_person_set" in r.headers["location"]
-    # The ui key sees jan, so the name shows on the page.
-    assert "Jan Vos" in c.get("/keys").text
+    # The ui key sees jan, so the name shows on the page of the key.
+    assert "Jan Vos" in c.get("/keys/network-bot").text
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         rows = conn.execute(
             "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_person'"
@@ -3009,7 +3241,7 @@ def test_the_keys_page_sets_and_clears_the_person_with_an_audit_row(pool, monkey
     assert rows[-1]["old_values"] == {"name": "network-bot", "person": None}
     assert rows[-1]["new_values"] == {"person": "Jan Vos"}
     # The clear with the empty value.
-    r = post(c, "/admin/keys/network-bot/person", {"person_id": ""})
+    r = post(c, "/keys/network-bot/person", {"person_id": ""})
     assert r.status_code == 303 and "key_person_cleared" in r.headers["location"]
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
         row = conn.execute("SELECT person_id FROM keys WHERE name = 'network-bot'").fetchone()
@@ -3021,170 +3253,231 @@ def test_the_keys_page_sets_and_clears_the_person_with_an_audit_row(pool, monkey
     assert rows[-1]["old_values"] == {"name": "network-bot", "person": "Jan Vos"}
     assert rows[-1]["new_values"] == {"person": None}
     # An ID that is no ID, an ID that is no person, and a key that does not exist.
-    r = post(c, "/admin/keys/network-bot/person", {"person_id": "noa"})
+    r = post(c, "/keys/network-bot/person", {"person_id": "noa"})
     assert r.status_code == 400
     assert "not an ID" in r.text
-    r = post(
-        c, "/admin/keys/network-bot/person", {"person_id": "00000000-0000-0000-0000-000000000000"}
-    )
+    r = post(c, "/keys/network-bot/person", {"person_id": "00000000-0000-0000-0000-000000000000"})
     assert r.status_code == 400
     assert "No person" in r.text
-    r = post(c, "/admin/keys/no-such-key/person", {"person_id": jan})
+    r = post(c, "/keys/no-such-key/person", {"person_id": jan})
     assert r.status_code == 400
     assert "No key named" in r.text
 
 
-def test_the_keys_page_shows_the_person_name_only_to_a_key_that_sees_the_person(
-    pool, monkeypatch, world
-):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def _make_hidden_viewer(pool, world):
+    """A second user with a web key and one own key that holds one private label
+    of its own (a key needs at least one label, the store rule of step 1), with
+    jan as its person (the build of step 4). Jan is in the family labels, so the
+    viewer does not see jan: the pages show the mark, and the keys of the owner
+    stay out of reach. The helper sets jan as the person of network-bot too, for
+    the owner page assertions. Return (client, cleanup): the cleanup deletes the
+    user, its keys and its label, and restores network-bot."""
+    login_name = f"viewer-{uuid.uuid4().hex[:8]}"
     jan = str(world.ids["jan"])
-    # A viewer key with the daycare only. Jan is in the family, so the viewer does not
-    # see jan. The viewer holds the role admin, the kind person.
-    value = "ps_kind_hidden_viewer"
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, fields)"
-            " VALUES ('kind-hidden-viewer', %s, 'read', 'admin', 'person', '{}') RETURNING id",
-            (hash_key(value),),
-        ).fetchone()
+        # add_user makes the web key of the user (step 2).
+        user_id = users.add_user(conn, login=login_name, full_name="Hidden Viewer", role="member")
         conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-            (row["id"], world.ids["label:daycare"]),
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (login.hash_password(seed.DEV_PASSWORD), user_id),
+        )
+        keys.add_label(conn, "viewmine", user_id)
+        keys.add_key(conn, "hidden-viewer-key", "read", ["viewmine"], [], None, "agent", user_id)
+        conn.execute(
+            "UPDATE keys SET person_id = %s WHERE user_id = %s AND name = 'hidden-viewer-key'",
+            (jan, user_id),
         )
         conn.execute("UPDATE keys SET person_id = %s WHERE name = 'network-bot'", (jan,))
         conn.commit()
-    try:
-        # The ui key sees jan: the name shows in the Person column of the list.
-        ui_page = make_client(pool).get("/keys").text
-        assert "Jan Vos" in ui_page
-        # The viewer key does not see jan: the name is gone, the page says a person
-        # is set.
-        viewer_page = make_client(pool, value).get("/keys").text
-        assert "Jan Vos" not in viewer_page
-        assert "a person is set, not visible to this key" in viewer_page
-        # The same on the page of the key: the ui key sees the name, the viewer key
-        # sees the mark.
-        assert "Jan Vos" in make_client(pool).get("/keys/network-bot").text
-        viewer_key_page = make_client(pool, value).get("/keys/network-bot").text
-        assert "Jan Vos" not in viewer_key_page
-        assert "A person is set, not visible to this key." in viewer_key_page
-    finally:
-        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-            conn.execute("UPDATE keys SET person_id = NULL WHERE name = 'network-bot'")
-            conn.execute("DELETE FROM keys WHERE name = 'kind-hidden-viewer'")
-            conn.commit()
+    client = make_client(pool, key=None)
+    login_as(client, login_name, seed.DEV_PASSWORD, ORIGIN)
 
-
-def test_the_keys_page_keeps_a_hidden_person(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
-    jan = str(world.ids["jan"])
-
-    def person_rows_of_quinn(world):
-        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-            return conn.execute(
-                "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_person'"
-                " AND old_values->>'name' = 'network-bot' ORDER BY at"
-            ).fetchall()
-
-    # A viewer key with the daycare only and write access. Jan is in the family, so
-    # the viewer does not see jan. The viewer holds the role admin, the kind person.
-    # A key with write access needs a default label.
-    value = "ps_keep_hidden_viewer"
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
-            " VALUES ('keep-hidden-viewer', %s, 'write', 'admin', 'person', %s, '{}') RETURNING id",
-            (hash_key(value), world.ids["label:daycare"]),
-        ).fetchone()
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-            (row["id"], world.ids["label:daycare"]),
-        )
-        conn.execute("UPDATE keys SET person_id = %s WHERE name = 'network-bot'", (jan,))
-        conn.commit()
-    try:
-        viewer = make_client(pool, value)
-        # The select on the page of the key starts on the keep option, not on the clear.
-        page = viewer.get("/keys/network-bot").text
-        assert '<option value="keep" selected>keep the hidden person</option>' in page
-        # The post of the keep value changes nothing and writes no audit row.
-        before = person_rows_of_quinn(world)
-        r = post(viewer, "/admin/keys/network-bot/person", {"person_id": "keep"})
-        assert r.status_code == 303 and "key_person_kept" in r.headers["location"]
-        assert person_rows_of_quinn(world) == before
-        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-            row = conn.execute("SELECT person_id FROM keys WHERE name = 'network-bot'").fetchone()
-        assert str(row["person_id"]) == jan
-        # The post of the empty value still clears it, with an audit row.
-        r = post(viewer, "/admin/keys/network-bot/person", {"person_id": ""})
-        assert r.status_code == 303 and "key_person_cleared" in r.headers["location"]
-        rows = person_rows_of_quinn(world)
-        assert len(rows) == len(before) + 1
-        assert rows[-1]["old_values"] == {"name": "network-bot", "person": "Jan Vos"}
-        assert rows[-1]["new_values"] == {"person": None}
-        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-            row = conn.execute("SELECT person_id FROM keys WHERE name = 'network-bot'").fetchone()
-        assert row["person_id"] is None
-    finally:
+    def cleanup():
         with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
             conn.execute("UPDATE keys SET person_id = NULL WHERE name = 'network-bot'")
             conn.execute(
-                "DELETE FROM audit_log WHERE key_id IN"
-                " (SELECT id FROM keys WHERE name = 'keep-hidden-viewer')"
+                "DELETE FROM key_labels WHERE key_id IN (SELECT id FROM keys WHERE user_id = %s)",
+                (user_id,),
             )
-            conn.execute("DELETE FROM keys WHERE name = 'keep-hidden-viewer'")
+            conn.execute(
+                "DELETE FROM audit_log WHERE key_id IN (SELECT id FROM keys WHERE user_id = %s)",
+                (user_id,),
+            )
+            conn.execute("DELETE FROM keys WHERE user_id = %s", (user_id,))
+            # The private label of the viewer: add_label gave it to the web key
+            # too (step 2), and the keys are gone now.
+            conn.execute(
+                "DELETE FROM entities WHERE type = 'label' AND id IN"
+                " (SELECT label_id FROM label_access WHERE owner_id = %s)",
+                (user_id,),
+            )
+            conn.execute("DELETE FROM label_access WHERE owner_id = %s", (user_id,))
+            conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+            conn.commit()
+
+    return client, cleanup
+
+
+def test_the_key_pages_show_the_person_name_only_when_the_user_sees_the_person(pool, world):
+    # Step 4: the pages act on the own keys (the answer 6). The owner sees jan
+    # (the web key holds the family labels): the name shows on the page of the
+    # key. A second user with no labels does not see jan: the page of its own key
+    # shows the mark, and the keys of the owner give the answer of an unknown key.
+    jan = str(world.ids["jan"])
+    viewer, cleanup = _make_hidden_viewer(pool, world)
+    try:
+        # The owner session: network-bot holds jan, and the name shows on its page.
+        assert "Jan Vos" in make_client(pool).get("/keys/network-bot").text
+        # The viewer does not see jan: its own key page shows the mark.
+        page = viewer.get("/keys/hidden-viewer-key").text
+        assert "Jan Vos" not in page
+        assert "A person is set, not visible to you now." in page
+        # The keys of the owner give the answer of an unknown key (the answer 6).
+        assert viewer.get("/keys/network-bot").status_code == 404
+        r = post(viewer, "/keys/network-bot/person", {"person_id": jan})
+        assert r.status_code == 400
+        assert "No key named" in r.text
+    finally:
+        cleanup()
+
+
+def test_the_keys_page_keeps_a_hidden_person(pool, world):
+    # Step 4: the keep option lives on the page of the own key. The viewer user
+    # holds a key with jan as its person; jan is hidden from the viewer (no
+    # labels), so the select starts on the keep option.
+    jan = str(world.ids["jan"])
+
+    def person_rows():
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            return conn.execute(
+                "SELECT old_values, new_values FROM audit_log WHERE tool = 'set_key_person'"
+                " AND old_values->>'name' = 'hidden-viewer-key' ORDER BY at"
+            ).fetchall()
+
+    viewer, cleanup = _make_hidden_viewer(pool, world)
+    try:
+        # The select on the page of the key starts on the keep option, not on the clear.
+        page = viewer.get("/keys/hidden-viewer-key").text
+        assert '<option value="keep" selected>keep the hidden person</option>' in page
+        # The post of the keep value changes nothing and writes no audit row.
+        before = person_rows()
+        r = post(viewer, "/keys/hidden-viewer-key/person", {"person_id": "keep"})
+        assert r.status_code == 303 and "key_person_kept" in r.headers["location"]
+        assert person_rows() == before
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            row = conn.execute(
+                "SELECT person_id FROM keys WHERE name = 'hidden-viewer-key'"
+            ).fetchone()
+        assert str(row["person_id"]) == jan
+        # The post of the empty value still clears it, with an audit row.
+        r = post(viewer, "/keys/hidden-viewer-key/person", {"person_id": ""})
+        assert r.status_code == 303 and "key_person_cleared" in r.headers["location"]
+        rows = person_rows()
+        assert len(rows) == len(before) + 1
+        assert rows[-1]["old_values"] == {"name": "hidden-viewer-key", "person": "Jan Vos"}
+        assert rows[-1]["new_values"] == {"person": None}
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            row = conn.execute(
+                "SELECT person_id FROM keys WHERE name = 'hidden-viewer-key'"
+            ).fetchone()
+        assert row["person_id"] is None
+    finally:
+        cleanup()
+
+
+def test_make_a_key_refuses_a_label_the_user_cannot_use(pool, world):
+    # Step 4, item 2: the form accepts the labels the user can use only. A private
+    # label of another user gives the same error as an unknown label (leak rule).
+    c = make_client(pool)
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        other = users.add_user(conn, login="scope-other", full_name="Scope Other")
+        keys.add_label(conn, "theirs", other)
+        conn.commit()
+    try:
+        r = post(
+            c,
+            "/keys",
+            {
+                "name": "scope-web-key",
+                "access": "read",
+                "labels": "family,theirs",
+                "fields": "",
+                "password": seed.DEV_PASSWORD,
+            },
+        )
+        assert r.status_code == 400
+        assert "does not exist" in r.text
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            found = conn.execute("SELECT 1 FROM keys WHERE name = 'scope-web-key'").fetchone()
+            assert found is None
+        # The default label must be usable too, with the same error.
+        r = post(
+            c,
+            "/keys",
+            {
+                "name": "scope-default-key",
+                "access": "write",
+                "labels": "family",
+                "fields": "",
+                "default_label": "theirs",
+                "password": seed.DEV_PASSWORD,
+            },
+        )
+        assert r.status_code == 400
+        assert "does not exist" in r.text
+        # Grant and revoke refuse the same label.
+        assert post(c, "/keys/family-bot/grant", {"label": "theirs"}).status_code == 400
+        r = post(c, "/keys/family-bot/revoke", {"label": "theirs"})
+        assert r.status_code == 400
+        assert "does not exist" in r.text
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            scope = authenticate(conn, DEV_KEYS["family-bot"])
+            assert scope is not None
+            labels = [lab["name"] for lab in service.list_labels(conn, scope)]
+        assert "theirs" not in labels
+        # A label the user can use works: work is a private label of the owner.
+        assert post(c, "/keys/family-bot/grant", {"label": "work"}).status_code == 303
+        assert post(c, "/keys/family-bot/revoke", {"label": "work"}).status_code == 303
+    finally:
+        with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+            # The web key of scope-other: add_user makes it, and add_label gave
+            # "theirs" to it with the default label (step 2 and 3). The keys go
+            # first, then the label, then the user.
+            conn.execute(
+                "DELETE FROM key_labels WHERE key_id IN"
+                " (SELECT id FROM keys WHERE user_id ="
+                " (SELECT id FROM users WHERE login_name = 'scope-other'))"
+            )
+            conn.execute(
+                "DELETE FROM audit_log WHERE key_id IN"
+                " (SELECT id FROM keys WHERE user_id ="
+                " (SELECT id FROM users WHERE login_name = 'scope-other'))"
+            )
+            conn.execute(
+                "DELETE FROM keys WHERE user_id ="
+                " (SELECT id FROM users WHERE login_name = 'scope-other')"
+            )
+            conn.execute(
+                "DELETE FROM label_access WHERE label_id IN"
+                " (SELECT id FROM entities WHERE type = 'label' AND display_name = 'theirs')"
+            )
+            conn.execute("DELETE FROM entities WHERE type = 'label' AND display_name = 'theirs'")
+            conn.execute("DELETE FROM users WHERE login_name = 'scope-other'")
             conn.commit()
 
 
-def test_make_a_key_refuses_a_label_the_key_does_not_hold(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
+def test_no_page_log_or_error_shows_a_key_value(pool, world):
     c = make_client(pool)
-    # The web key holds no work. The error is the same as for an unknown label, so the
-    # page does not say which labels exist (leak rule).
     r = post(
         c,
-        "/admin/keys",
-        {"name": "scope-web-key", "access": "read", "labels": "family,work", "fields": ""},
-    )
-    assert r.status_code == 400
-    assert "does not exist" in r.text
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        assert conn.execute("SELECT 1 FROM keys WHERE name = 'scope-web-key'").fetchone() is None
-    # The default label must be held too, with the same error.
-    r = post(
-        c,
-        "/admin/keys",
+        "/keys",
         {
-            "name": "scope-default-key",
-            "access": "write",
+            "name": "leak-web-key",
+            "access": "read",
             "labels": "family",
             "fields": "",
-            "default_label": "work",
+            "password": seed.DEV_PASSWORD,
         },
-    )
-    assert r.status_code == 400
-    assert "does not exist" in r.text
-    # Grant and revoke refuse the same label.
-    r = post(c, "/admin/keys/family-bot/grant", {"label": "work"})
-    assert r.status_code == 400
-    assert "does not exist" in r.text
-    r = post(c, "/admin/keys/family-bot/revoke", {"label": "work"})
-    assert r.status_code == 400
-    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        scope = authenticate(conn, DEV_KEYS["family-bot"])
-        assert scope is not None
-        labels = [lab["name"] for lab in service.list_labels(conn, scope)]
-    assert "work" not in labels
-
-
-def test_no_page_log_or_error_shows_a_key_value(pool, monkeypatch, world):
-    monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
-    c = make_client(pool)
-    r = post(
-        c,
-        "/admin/keys",
-        {"name": "leak-web-key", "access": "read", "labels": "family", "fields": ""},
     )
     value = re.search(r"<code>(ps_[0-9A-Za-z\-_]+)</code>", r.text).group(1)
     client = make_client(pool)
@@ -3192,7 +3485,7 @@ def test_no_page_log_or_error_shows_a_key_value(pool, monkeypatch, world):
         methods = getattr(route, "methods", None) or ()
         if "GET" not in methods or route.path.startswith("/static"):
             continue
-        path = re.sub(r"\{[a-z]+\}", "x", route.path)
+        path = re.sub(r"\{[a-z_]+\}", "x", route.path)
         page = client.get(path)
         assert value not in page.text, route.path
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:

@@ -26,7 +26,8 @@ from . import schemas as s
 from .errors import StoreError, invalid
 from .scope import Scope as KeyScope
 from .scope import authenticate
-from .tool_errors import StoreMCPServer
+from .settings import setting
+from .tool_errors import UUID_EXAMPLE, StoreMCPServer
 
 server_logger = logging.getLogger("kenweave")
 
@@ -34,6 +35,17 @@ KEY_HEADER = b"x-kenweave-key"
 # The header of the old release. The store reads it for one release, with a warning
 # in the log (docs/plans/done/open-source-release-plan.md, part 4).
 OLD_KEY_HEADER = b"x-people-key"
+# The Bearer header (step 6 of the multi-user plan). The store reads it only with
+# KENWEAVE_MCP_BEARER on; with the setting off it stays ignored, as today.
+AUTH_HEADER = b"authorization"
+# The one 401 text of the setting on: a missing key, an unknown key, a disabled
+# key, a wrong form and two keys all give this text (step 6). It names both
+# headers and no value. The text of today stays when the setting is off.
+BEARER_KEY_REQUIRED = (
+    "The store found no correct key. Send one key: in Authorization with Bearer, "
+    "or in X-Kenweave-Key."
+)
+KEY_HEADER_REQUIRED = "A valid X-Kenweave-Key header is required."
 
 # The scope of the call that runs now. The middleware (HTTP) or the start code (stdio) sets it.
 current_scope: ContextVar[KeyScope | None] = ContextVar("current_scope", default=None)
@@ -54,8 +66,9 @@ INSTRUCTIONS = (
     "notices, reviews, proposed values and erasure requests. Call it when the user asks "
     "what is due.\n"
     "There is no delete tool. To delete data or to correct an incorrect change, use "
-    "suggest with the type data_correction. When a person asks to be deleted, use "
-    "suggest with the type erasure_request and link the person. While the request is "
+    "suggest with the type data_correction. To correct the text of a note you wrote, "
+    "call add_note with 'note_id' and the new 'text'. When a person asks to be deleted, "
+    "use suggest with the type erasure_request and link the person. While the request is "
     "open, the store refuses each write about the person.\n"
     "Do not show an ID to the user.\\n"
     "The 'requester' and 'requester_proof' of the write tools are set by the gateway, "
@@ -190,10 +203,10 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
             ),
         ] = False,
         label: Annotated[
-            str | None,
+            str | list[str] | None,
             Field(
-                description="Keep only the people with this label of the key. The name of the "
-                "label, as for the note audience."
+                description="Keep only the people with one of these labels of the key. "
+                'A string or a list, as {"label": ["family", "daycare"]}.'
             ),
         ] = None,
         birthdays_within: Annotated[
@@ -363,21 +376,35 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
 
     @server.tool(
         description=(
-            "Keep a note with the exact text, and link it to the people, places and events "
-            "that it is about. A note about a place must link the place, so get_place and "
-            "search_notes find it. A key reads a note only if it sees the linked entities "
-            "and holds the label of the note. For a note that not every key should read, "
+            "Keep a new note, or change the text of a note. Give 'note_id' with the new "
+            "'text' to change the text of that note: the date, the due date, the "
+            "audience, the source, the links and the author stay. Only the key that "
+            "wrote the note can change its text, and a note of another key gives "
+            "'forbidden': the user can change the text in the web app. A note the key "
+            "cannot see gives 'not_found', the same as an unknown ID. Without "
+            "'note_id', the tool keeps a new note with the exact text, and links it to "
+            "the people, places and events that it is about. A note about a place must "
+            "link the place, so get_place and search_notes find it. A key reads a note "
+            "only if it sees the linked entities and holds the label of the note. For "
+            "a note that not every key should read, "
             'give the \'audience\', for example an entry code: {"audience": "pickup"}. '
-            "Use this tool to add a new person, with a short note. A new person can have "
-            "no name, only a description. A note with a 'due' is a follow-up: the 'due' "
-            "is the date the user will do the thing. A follow-up needs a person or a "
-            "project in 'linked_ids'. A 'closes' with the ID of an open follow-up closes "
-            "it. The new note keeps the label and the links of the follow-up. A 'due' "
-            "opens a new follow-up."
+            "Use this tool to add a new person, with a short note. A new person can "
+            "have no name, only a description. A note with a 'due' is a follow-up: the "
+            "'due' is the date the user will do the thing. A follow-up needs a person "
+            "or a project in 'linked_ids'. A 'closes' with the ID of an open follow-up "
+            "closes it. The new note keeps the label and the links of the follow-up. A "
+            "'due' opens a new follow-up."
         )
     )
     async def add_note(
         text: Annotated[str, Field(min_length=1)],
+        note_id: Annotated[
+            s.Uuid | None,
+            Field(
+                description="The ID of a note you wrote. Get it from search_notes, "
+                "get_person or the answer of add_note."
+            ),
+        ] = None,
         date: Annotated[dt.date | None, Field(description="Default: today.")] = None,
         source_id: Annotated[s.Uuid | None, Field(description="The person who told it.")] = None,
         linked_ids: list[s.Uuid] | None = None,
@@ -405,6 +432,71 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
             str | None, Field(description="Set by the gateway. Do not set it.")
         ] = None,
     ) -> Annotated[CallToolResult, s.AddNoteOut]:
+        if note_id is not None:
+            # --- the text edit: only 'note_id' and 'text' fit the change ------------
+            # The rule of the change (the answer of 2026-12-18): a change of the text
+            # changes only the text. Another write input with 'note_id' gives
+            # invalid_input, and the message names the input.
+            extra = [
+                name
+                for name, value in (
+                    ("date", date),
+                    ("source_id", source_id),
+                    ("linked_ids", linked_ids),
+                    ("new_people", new_people),
+                    ("audience", audience),
+                    ("source", source),
+                    ("due", due),
+                    ("closes", closes),
+                )
+                if value is not None and value != [] and value != ""
+            ]
+            if extra:
+                given = ", ".join(f"'{name}'" for name in extra)
+                return _error(
+                    "invalid_input",
+                    "Give only 'note_id' and 'text' with a change of the text. The call "
+                    f"gave {given}. A change changes no other field. Remove the other "
+                    "inputs, or make a new note without 'note_id'. Example: "
+                    '{"note_id": "' + UUID_EXAMPLE + '", "text": "Met Jan in March 2026."}',
+                )
+
+            def _note_people(conn, scope):
+                # The erasure check sees the people of the note, as the check of a
+                # `closes` call does (the follow-up plan, section 9). A note the key
+                # cannot see gives no people: the service gives not_found for the ID,
+                # and the people of a hidden note must not reach the erasure check
+                # (the leak rule).
+                if not service._is_uuid(note_id):
+                    return []
+                if note_id not in service._visible_entities(conn, scope, [note_id]):
+                    return []
+                row = conn.execute(
+                    "SELECT source_id FROM notes WHERE entity_id = %s", (note_id,)
+                ).fetchone()
+                ids = [
+                    str(r["entity_id"])
+                    for r in conn.execute(
+                        "SELECT entity_id FROM note_links WHERE note_id = %s", (note_id,)
+                    ).fetchall()
+                ]
+                if row is not None and row["source_id"] is not None:
+                    ids.append(str(row["source_id"]))
+                return ids
+
+            # The audit row holds the tool name of the caller ("add_note"), and the
+            # narrow rule applies: only the key that wrote the note may change it.
+            # The answer keeps the shape of add_note, with an empty list of new
+            # people: a change of the text writes no new person.
+            def _edit(conn, scope):
+                return {
+                    "note": service.set_note_text(conn, scope, note_id, text, "add_note", True),
+                    "created_people": [],
+                }
+
+            return await run(
+                _write(_edit, (), [], requester, requester_proof, "add_note", _note_people)
+            )
         people = [p.model_dump() for p in new_people or []]
 
         def _closes_people(conn, scope):
@@ -1123,9 +1215,10 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
 
     @server.tool(
         description=(
-            "The word lists of the store: place categories, roles, labels, relation names, "
-            "qualifiers and suggestion types. A call without a scheme lists the schemes. A "
-            "call with a scheme gives the words and their meanings. The 'language' keeps "
+            "The word lists of the store: place categories, roles, labels, relation "
+            "names, qualifiers, source kinds and suggestion types. A call without a "
+            "scheme lists the schemes. A call with a scheme gives the words and their "
+            "meanings. The 'language' keeps "
             "the labels and the alternatives of one language. Use the codes in the "
             "other tools."
         ),
@@ -1156,34 +1249,98 @@ def build_server(pool: ConnectionPool) -> StoreMCPServer:
     return server
 
 
-class KeyMiddleware:
-    """Read the key from `X-Kenweave-Key` and set the scope. Ignore `Authorization`.
+def mcp_hosts() -> tuple[str, ...]:
+    """The host names of KENWEAVE_MCP_HOSTS, comma separated and trimmed.
 
-    The old header `X-People-Key` works for one release, with a warning in the log.
-    The warning names the new header and never the key.
+    Empty means the Host check of the MCP server is off, as today. Each entry
+    holds the host as the client sends it, with the port when the port is not
+    the default: the SDK compares the Host header with the list exactly, also
+    the case. The form `host:*` allows any port.
+    """
+    env = setting("KENWEAVE_MCP_HOSTS")
+    if env:
+        return tuple(h.strip() for h in env.split(",") if h.strip())
+    return ()
+
+
+def _bearer_key(value: bytes) -> bytes | None:
+    """The key of an `Authorization: Bearer <key>` value, or None for a wrong form.
+
+    The scheme name matches without case. One space follows it, then the key.
+    The key is not empty and holds no space. Any other form gives None, and the
+    store refuses the request with the one 401 (step 6 of the multi-user plan).
+    """
+    scheme, sep, rest = value.partition(b" ")
+    if scheme.lower() != b"bearer" or not sep or not rest:
+        return None
+    if b" " in rest or b"\t" in rest:
+        return None
+    return rest
+
+
+class KeyMiddleware:
+    """Read the key and set the scope.
+
+    With KENWEAVE_MCP_BEARER off (the default), the key comes from
+    `X-Kenweave-Key` only, and the store ignores `Authorization`. With the
+    setting on, the key comes from `Authorization: Bearer <key>` or from
+    `X-Kenweave-Key`, and a request with two keys gets the one 401 (step 6 of
+    the multi-user plan). The old header `X-People-Key` works for one release,
+    with a warning in the log. The warning names the new header and never the
+    key. The log never holds a key, also not a part of a key.
     """
 
-    def __init__(self, app: ASGIApp, pool: ConnectionPool):
+    def __init__(self, app: ASGIApp, pool: ConnectionPool, bearer: bool = False):
         self.app = app
         self.pool = pool
+        self.bearer = bearer
         self.warned_old_header = False
+        self.warned_two_keys = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["path"] == "/health":
             await self.app(scope, receive, send)
             return
-        headers = dict(scope["headers"])
-        raw = headers.get(KEY_HEADER)
-        if raw is None:
-            old_raw = headers.get(OLD_KEY_HEADER)
-            if old_raw is not None:
-                if not self.warned_old_header:
-                    self.warned_old_header = True
-                    server_logger.warning(
-                        "The header X-People-Key is a name of the old release. "
-                        "Use X-Kenweave-Key instead."
-                    )
-                raw = old_raw
+        if self.bearer:
+            # Count the headers on the raw list, not in a dict: the dict keeps
+            # only the last value of a name, and the two-key rule counts all
+            # values (step 6).
+            auth = [v for k, v in scope["headers"] if k == AUTH_HEADER]
+            keys = [(k, v) for k, v in scope["headers"] if k in (KEY_HEADER, OLD_KEY_HEADER)]
+            if auth and keys:
+                # The two-key rule: a request with Authorization and a key
+                # header gets the one 401, also when both hold the same key.
+                # This is the shape of a LiteLLM request with a client header
+                # (the test of 2026-11-17), so the install keeps the setting
+                # off behind a gateway.
+                self._warn_two_keys()
+                await self._refuse(scope, receive, send)
+                return
+            if len(keys) > 1 or len(auth) > 1:
+                # Two values of the key headers, or two Authorization values:
+                # the store cannot pick one. The two-key rule again.
+                await self._refuse(scope, receive, send)
+                return
+            if auth:
+                raw = _bearer_key(auth[0])
+                if raw is None:
+                    # A wrong form of Authorization: the same 401.
+                    await self._refuse(scope, receive, send)
+                    return
+            else:
+                raw = None
+                if keys:
+                    name, raw = keys[0]
+                    if name == OLD_KEY_HEADER:
+                        self._warn_old_header()
+        else:
+            headers = dict(scope["headers"])
+            raw = headers.get(KEY_HEADER)
+            if raw is None:
+                old_raw = headers.get(OLD_KEY_HEADER)
+                if old_raw is not None:
+                    self._warn_old_header()
+                    raw = old_raw
         key = raw.decode("latin-1") if raw else None
 
         def check() -> KeyScope | None:
@@ -1192,7 +1349,8 @@ class KeyMiddleware:
 
         found = await anyio.to_thread.run_sync(check)
         if found is None:
-            response = JSONResponse({"error": "A valid X-Kenweave-Key header is required."}, 401)
+            text = BEARER_KEY_REQUIRED if self.bearer else KEY_HEADER_REQUIRED
+            response = JSONResponse({"error": text}, 401)
             await response(scope, receive, send)
             return
         token = current_scope.set(found)
@@ -1201,19 +1359,59 @@ class KeyMiddleware:
         finally:
             current_scope.reset(token)
 
+    def _warn_old_header(self) -> None:
+        if not self.warned_old_header:
+            self.warned_old_header = True
+            server_logger.warning(
+                "The header X-People-Key is a name of the old release. Use X-Kenweave-Key instead."
+            )
+
+    def _warn_two_keys(self) -> None:
+        # One time per process, as the warning of the old header. The warning
+        # names the two headers and no value.
+        if not self.warned_two_keys:
+            self.warned_two_keys = True
+            server_logger.warning(
+                "KENWEAVE_MCP_BEARER is on. A request held Authorization and a "
+                "key header (X-Kenweave-Key or X-People-Key), and the store "
+                "refused it. The setting stays off behind a gateway such as "
+                "LiteLLM."
+            )
+
+    async def _refuse(self, scope: Scope, receive: Receive, send: Send) -> None:
+        response = JSONResponse({"error": BEARER_KEY_REQUIRED}, 401)
+        await response(scope, receive, send)
+
 
 def build_app(pool: ConnectionPool) -> ASGIApp:
     server = build_server(pool)
+    # The Host and Origin check of the MCP server (step 6). KENWEAVE_MCP_HOSTS
+    # empty: the check stays off, as today, because the install runs behind a
+    # gateway with its own host name. With a value, the SDK check runs inside
+    # the /mcp route, so /health stays open. The SDK logs a refused Host or
+    # Origin value; that value is not a key, so the log rule holds.
+    hosts = mcp_hosts()
+    if hosts:
+        transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=list(hosts),
+            # A cloud client sends no Origin. The SDK accepts a request without
+            # one and refuses an Origin that is not a host of the list.
+            allowed_origins=[origin for h in hosts for origin in (f"http://{h}", f"https://{h}")],
+        )
+    else:
+        # The key is the access control, and the install runs behind a gateway
+        # with its own host name. The check of the Host header would refuse
+        # the gateway.
+        transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     app = server.streamable_http_app(
         stateless_http=True,
         json_response=True,
-        # The key is the access control, and the install runs behind a gateway with its own
-        # host name. The check of the Host header would refuse the gateway.
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        transport_security=transport_security,
     )
 
     async def health(_request) -> PlainTextResponse:
         return PlainTextResponse("ok")
 
     app.add_route("/health", health)
-    return KeyMiddleware(app, pool)
+    return KeyMiddleware(app, pool, bearer=setting("KENWEAVE_MCP_BEARER") == "1")

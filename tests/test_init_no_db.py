@@ -214,7 +214,7 @@ class TestNoDbConnectionError:
     def test_phase_two_gives_the_fix_for_the_refused_connection(self, tmp_path, capsys):
         # A real refused connection: the port holds no Postgres. The error of phase 2
         # gives the fix, and never the password of the secret file.
-        secret = "***"
+        secret = "secret123"
         _no_db_folder(
             tmp_path, "KENWEAVE_DB_USER=kenweave\nKENWEAVE_DB_PASSWORD=***" + MASK + secret + "\n"
         )

@@ -1,0 +1,15 @@
+{# The card of the page "All keys" (step 3 of the help plan). At most 80 #}
+{# words. The card names no key and holds no data of the store (the leak #}
+{# rule, the plan part 1). The page holds an admin of the install only, and #}
+{# the card holds the admin items with the role admin only (the role rule). #}
+<h2>This page</h2>
+<p>The keys of all users of the install, also the keys of the admin.</p>
+{% if scope and scope.role == "admin" %}
+<h2>You can</h2>
+<ul>
+  <li>Open your own key.</li>
+  <li>Open the page of a key of the other users.</li>
+</ul>
+{% endif %}
+<h2>Good to know</h2>
+<p>The list shows the name, the user, the kind and the status only.</p>

@@ -19,12 +19,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg.rows import dict_row
 
-from kenweave import admin_cli, keys, service
+from kenweave import admin_cli, keys, requester, service, users
 from kenweave.migrate import migrate
-from kenweave.scope import authenticate
+from kenweave.scope import authenticate, hash_key
 from kenweave.seed import DEV_KEYS
 
-from .conftest import ROOT, World, _fresh_database, set_db_settings
+from .conftest import ROOT, World, _fresh_database, make_key, set_db_settings
 from .test_http import base_url, client_for, world  # noqa: F401  (module fixtures)
 
 # The paid module of the folder ee (part 3 of the open-source release plan). The repo
@@ -381,6 +381,48 @@ async def test_a_telegram_id_of_two_persons_matches_no_one(setup, world, base_ur
     assert any(
         row_["requester"] == "telegram:666666 for unknown, set by the gateway" for row_ in rows_ui
     )
+
+
+def test_a_bot_name_resolves_among_the_keys_of_the_calling_user(world):
+    # A key name is unique for each user only (migration 0030). The bot:<name>
+    # requester resolves among the keys of the user of the calling key. Two users
+    # each hold a key `twin-bot`, with a different person: the call of each user
+    # matches the person of its own twin. A user without a key of that name
+    # matches no one, as an unmatched telegram ID does.
+    with psycopg.connect(world.conninfo, row_factory=dict_row, autocommit=True) as conn:
+        ana = users.add_user(conn, "ana")
+        lonely = users.add_user(conn, "lonely")
+        make_key(
+            conn,
+            "twin-bot",
+            world.ids["user:owner"],
+            key_hash=hash_key("k-twin-owner"),
+            person_id=world.ids["jan"],
+        )
+        make_key(
+            conn,
+            "twin-bot",
+            ana,
+            key_hash=hash_key("k-twin-ana"),
+            person_id=world.ids["maria"],
+        )
+        make_key(conn, "caller-ana", ana, key_hash=hash_key("k-caller-ana"))
+        make_key(conn, "caller-lonely", lonely, key_hash=hash_key("k-caller-lonely"))
+        # The call of ana matches the twin of ana, not the twin of the owner user.
+        scope = authenticate(conn, "k-caller-ana")
+        out = requester.check(conn, scope, "add_note", {}, "bot:twin-bot", None)
+        assert out is not None
+        assert out["on_behalf_of"]["person_id"] == world.ids["maria"]
+        # The call of the owner matches its own twin.
+        scope = authenticate(conn, "k-twin-owner")
+        out = requester.check(conn, scope, "add_note", {}, "bot:twin-bot", None)
+        assert out is not None
+        assert out["on_behalf_of"]["person_id"] == world.ids["jan"]
+        # A user without a key of that name matches no one.
+        scope = authenticate(conn, "k-caller-lonely")
+        out = requester.check(conn, scope, "add_note", {}, "bot:twin-bot", None)
+        assert out is not None
+        assert out["on_behalf_of"]["person_id"] is None
 
 
 async def test_a_write_without_a_requester_shows_not_given(setup, world, base_url):

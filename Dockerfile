@@ -13,6 +13,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src ./src
 COPY migrations ./migrations
+# The wheel ships the guides of the help pages as kenweave/guides (the force-include
+# in pyproject.toml), so the build needs them. Without them `pip install .` stops
+# (the build of v0.51.0 on 2026-12-18).
+COPY docs/guides ./docs/guides
 COPY pyproject.toml .
 COPY README.md .
 COPY LICENSE .

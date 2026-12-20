@@ -30,7 +30,11 @@ from kenweave.server import build_server
 # the items of review_due, the due field of the note and the follow_ups field of
 # get_person, get_project and search_notes, 3,445 bytes more (74,348 to 77,793), and
 # raises the goal from 73 to 77 KB, rounded up to the next KB.
-WHOLE_LIMIT = 77 * 1024
+# The text edit of a note (the open question of 2026-12-18, option C) adds the
+# `note_id` input of add_note, the edit rules in its description and the source kinds
+# of the vocabulary_list description, 649 bytes more (78,845 to 79,494), and raises the
+# goal from 77 to 78 KB, rounded up to the next KB.
+WHOLE_LIMIT = 78 * 1024
 # Raised from 29 to 32 KB in the GDPR step 2: the same inputs add 2,847 bytes to the
 # descriptions and inputs (29,492 to 32,339). The earlier raise (28 to 29 KB, v0.23.0)
 # was the skill and location filters of find_person and the skills and location fields of
@@ -45,7 +49,10 @@ WHOLE_LIMIT = 77 * 1024
 # Raised from 38 to 39 KB in the follow-up plan: the descriptions of add_note and
 # review_due and the new inputs add 939 bytes (38,066 to 39,005), rounded up to the next
 # KB.
-DESC_AND_INPUT_LIMIT = 39 * 1024
+# Raised from 39 to 40 KB in the text edit of a note: the description of add_note, the
+# new `note_id` input and the vocabulary_list description add 649 bytes (39,517 to
+# 40,166), rounded up to the next KB.
+DESC_AND_INPUT_LIMIT = 40 * 1024
 # The 89-byte pattern that every ID field had before v0.21.0 (X9).
 UUID_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 

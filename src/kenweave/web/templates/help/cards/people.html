@@ -1,0 +1,16 @@
+{# The card of the People page (step 1 of the help plan). At most 80 words. #}
+{# The card holds the role and the flags of the page only: no data of the #}
+{# store (the leak rule, the plan part 1). #}
+<h2>This page</h2>
+<p>All people that you can see, from A to Z, with their labels{% if scope and 'address' in scope.fields %} and household{% endif %}.</p>
+<h2>You can</h2>
+<ul>
+  <li>Search by a name or an alias.</li>
+  <li>Show only the people of one label.</li>
+  {% if scope and scope.can_write %}<li><a href="/people/new">Add a person</a>, or <a href="/import">import a vCard file</a>.</li>{% endif %}
+  <li><a href="/vcard">Export people</a> to a vCard file.</li>
+</ul>
+<h2>Good to know</h2>
+<p>A bot sees a person only when the person holds a label of the bot key.</p>
+<h2>Read the help</h2>
+<p><a href="/help/people#add-a-person">People</a></p>

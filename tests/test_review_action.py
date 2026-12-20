@@ -21,6 +21,7 @@ from psycopg.rows import dict_row
 
 from kenweave.seed import DEV_KEYS
 
+from .conftest import make_key
 from .test_http import base_url, client_for, world  # noqa: F401  (module fixtures)
 
 TELEGRAM_ID = "424242"
@@ -77,16 +78,19 @@ def setup(world):
             "INSERT INTO channels (entity_id, kind, value) VALUES (%s, 'telegram', '777777')",
             (otto,),
         )
-        # A key that writes must have a label for the entities that it makes.
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, role, kind, person_id)"
-            " VALUES ('otto_admin', %s, 'write', %s, 'admin', 'person', %s)",
-            (uuid.uuid4().hex, world.ids["label:work"], otto),
-        )
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES"
-            " ((SELECT id FROM keys WHERE name = 'otto_admin'), %s)",
-            (world.ids["label:work"],),
+        # A key that writes must have a label for the entities that it makes. The
+        # user of the key holds the role admin (migration 0030), and the key is of
+        # the kind person, so the review check of the plan holds.
+        make_key(
+            conn,
+            "otto_admin",
+            world.ids["user:owner"],
+            access="write",
+            key_hash=uuid.uuid4().hex,
+            kind="person",
+            default_label_id=world.ids["label:work"],
+            person_id=otto,
+            labels=[world.ids["label:work"]],
         )
         # The public key of family_bot, the bot key of the tests, and of network_bot, the other
         # bot of decision 2 of the plan.
@@ -252,32 +256,101 @@ async def test_a_schedule_requester_gives_forbidden(setup, world, base_url):
     assert code == "forbidden" and message == FORBIDDEN
 
 
-async def test_a_person_without_an_admin_key_gives_forbidden(setup, world, base_url):
-    req = "telegram:555555"  # maria, no admin key
-    args = {"person_id": world.ids["maria"], "action": "keep", "requester": req}
+@pytest.mark.parametrize(
+    ("requester", "target"),
+    [
+        # Maria holds no admin key, for the rule 4 case.
+        ("telegram:555555", "maria"),
+        # Otto's admin key holds the label work only. The target dana holds the
+        # label daycare, and the key does not see it. The bot key family_bot sees dana.
+        ("telegram:777777", "dana"),
+    ],
+    ids=["person without an admin key", "person key that does not see the target"],
+)
+async def test_a_person_key_that_fails_rule_four_gives_forbidden(
+    setup, world, base_url, requester, target
+):
+    # Rule 4 of the review: the requester matches a person, and that person holds
+    # an admin key of the kind person that sees the target. The cases fail the
+    # rule, and the error names no person and no key.
+    args = {"person_id": world.ids[target], "action": "keep", "requester": requester}
     args["requester_proof"] = _proof(
         setup.family_bot_key,
         "review_action",
-        req,
+        requester,
         {k: v for k, v in args.items() if k not in ("requester", "requester_proof")},
     )
     code, message = _error_of(await _call(base_url, DEV_KEYS["family-bot"], args))
     assert code == "forbidden" and message == FORBIDDEN
 
 
-async def test_a_person_key_that_does_not_see_the_target_gives_forbidden(setup, world, base_url):
-    # Otto's admin key holds the label work only. The target dana holds the label
-    # daycare, and the key does not see it. The bot key family_bot sees dana.
-    req = "telegram:777777"
-    args = {"person_id": world.ids["dana"], "action": "keep", "requester": req}
-    args["requester_proof"] = _proof(
-        setup.family_bot_key,
-        "review_action",
-        req,
-        {k: v for k, v in args.items() if k not in ("requester", "requester_proof")},
-    )
-    code, message = _error_of(await _call(base_url, DEV_KEYS["family-bot"], args))
+async def test_the_review_check_ignores_the_key_of_an_inactive_user(setup, world, base_url):
+    # Step 1, C (the multi-user plan): the review check joins the users. The key of
+    # an inactive user does not count, also when the user holds the role admin. The
+    # admin key of vera belongs to the user `boss`; the disable makes it vanish.
+    from kenweave import users
+
+    with psycopg.connect(world.conninfo, row_factory=dict_row, autocommit=True) as conn:
+        boss = users.add_user(conn, "boss", role="admin")
+        vera = conn.execute(
+            "INSERT INTO entities (type, display_name) VALUES ('person', 'Vera Test') RETURNING id"
+        ).fetchone()["id"]
+        # The key of `boss` must see dana (rule 5 of the review check), and the guard
+        # on key_labels (0032) lets a key hold a label only when its user can use it.
+        # The test gives `boss` its own private label and puts it on vera and dana, so
+        # the key holds a label its user owns and sees dana, without a change of the
+        # seed labels of the install.
+        boss_label = conn.execute(
+            "INSERT INTO entities (type, display_name) VALUES ('label', 'boss-review') RETURNING id"
+        ).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+            (boss_label, boss),
+        )
+        for entity_id in (vera, world.ids["dana"]):
+            conn.execute(
+                "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
+                (entity_id, boss_label),
+            )
+        conn.execute(
+            "INSERT INTO channels (entity_id, kind, value) VALUES (%s, 'telegram', '888888')",
+            (vera,),
+        )
+        # The admin key of vera, of the kind person, for the user `boss`. The key
+        # holds the label of `boss`, so it sees dana, as the bot family-bot does.
+        make_key(
+            conn,
+            "vera-admin",
+            boss,
+            kind="person",
+            person_id=vera,
+            labels=[boss_label],
+        )
+        # boss is not the last active admin: the disable goes.
+        users.disable_user(conn, "boss")
+
+    def args_of():
+        req = "telegram:888888"
+        args = {"person_id": world.ids["dana"], "action": "keep", "requester": req}
+        args["requester_proof"] = _proof(
+            setup.family_bot_key,
+            "review_action",
+            req,
+            {k: v for k, v in args.items() if k not in ("requester", "requester_proof")},
+        )
+        return args
+
+    code, message = _error_of(await _call(base_url, DEV_KEYS["family-bot"], args_of()))
     assert code == "forbidden" and message == FORBIDDEN
+    # The user goes active: the key counts again, and the review goes through.
+    with psycopg.connect(world.conninfo, row_factory=dict_row, autocommit=True) as conn:
+        users.enable_user(conn, "boss")
+    result = await _call(base_url, DEV_KEYS["family-bot"], args_of())
+    assert not result.is_error, result.structured_content
+    # Restore the world: the review set the date on dana, and vera stays without a
+    # use in the other tests of the module.
+    with psycopg.connect(world.conninfo, row_factory=dict_row, autocommit=True) as conn:
+        conn.execute("UPDATE entities SET reviewed_on = NULL WHERE id = %s", (world.ids["dana"],))
 
 
 async def test_a_bot_key_that_does_not_see_the_target_gives_forbidden(setup, world, base_url):

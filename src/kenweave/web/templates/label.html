@@ -3,7 +3,8 @@
 {% block content %}
 <h1>{{ label.name }}</h1>
 <p class="muted">The people, places, households, projects and events with this label that the key of this page can see.</p>
-<p><a href="/labels/{{ label.id }}/policy">The policy of the label</a></p>
+{% if scope and scope.role == "admin" %}<p><a href="/labels/{{ label.id }}/policy">The policy of the label</a></p>{% endif %}
+{% if rows %}
 <table class="table table-compact">
   <tr><th>Type</th><th>Name</th><th>Other labels</th></tr>
   {% for r in rows %}
@@ -12,8 +13,15 @@
     <td dir="auto"><a href="{{ r.link }}">{{ r.name or "(no name)" }}</a></td>
     <td>{{ r.other | join(", ") or "-" }}</td>
   </tr>
-  {% else %}
-  <tr><td colspan="3" class="muted">No entities.</td></tr>
   {% endfor %}
 </table>
+{% else %}
+{# The empty state (step 2 of the help plan): a user who sees a label sees #}
+{# each record of that label (the answer of 2026-12-18), so the sentence names #}
+{# the label only and hints at no hidden row. The page holds no form of its #}
+{# own, so the state has no action, as the state of Review has none. #}
+<div class="card empty-state">
+  <p>This label holds no entities.</p>
+</div>
+{% endif %}
 {% endblock %}

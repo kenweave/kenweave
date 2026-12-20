@@ -1,0 +1,24 @@
+{# The card of the Review page of one person (step 3 of the help plan). The #}
+{# page holds an admin of the install only. The card names no person and #}
+{# holds no data of the store (the leak rule, the plan part 1). The three #}
+{# write items of the card show with the setting admin_writes only, as the #}
+{# forms of the page show (the fixes of PR 201). The item Confirm shows #}
+{# for each admin, as the page shows the button without the setting. The #}
+{# help link comes in PR B of step 3. #}
+<h2>This page</h2>
+<p>The values of one person that have a source, with the day, the status and the notice.</p>
+{% if scope and scope.role == "admin" %}
+<h2>You can</h2>
+<ul>
+  <li>Select Confirm on a proposed value.</li>
+  {% if admin_writes %}
+  <li>Record a notice.</li>
+  <li>Keep the person.</li>
+  <li>Select "Close the erasure request".</li>
+  {% endif %}
+</ul>
+{% endif %}
+<h2>Good to know</h2>
+<p>While an erasure is open, the store refuses each write about the person through the tools.</p>
+<h2>Read the help</h2>
+<p><a href="/help/the-review-page#confirm-a-value">The review page</a></p>

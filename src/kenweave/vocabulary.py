@@ -13,20 +13,11 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from . import members
 from .errors import invalid, not_found
 from .scope import Scope
 
 Row = dict[str, Any]
-
-# The codes of the six schemes. The stored values in the domain tables stay these codes.
-SCHEME_CODES = (
-    "place_category",
-    "role",
-    "label",
-    "relation_predicate",
-    "relation_qualifier",
-    "suggestion_type",
-)
 
 _CODE_RE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 
@@ -45,10 +36,13 @@ def _audit(
         return json.dumps(obj, default=str)
 
     conn.execute(
-        "INSERT INTO audit_log (key_id, tool, action, target_type, target_id, old_values,"
-        " new_values) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO audit_log (key_id, user_id, tool, action, target_type, target_id,"
+        " old_values, new_values) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (
             scope.key_id,
+            # The user of the key (migration 0030). The scope reads it from the user,
+            # and the audit summary shows it (decision 3 of the build of step 1).
+            scope.user_id,
             tool,
             action,
             target_type,
@@ -148,14 +142,17 @@ def match_forms(conn: psycopg.Connection, scheme: str, word: str) -> list[str]:
 def _visible_label_codes(conn: psycopg.Connection, scope: Scope) -> set[str]:
     """The codes of the label terms the key sees (the leak rule, section 7).
 
-    A term is visible only if a label entity with the name of the code exists and the
-    key holds that label.
+    A term is visible only if its ID link (vocabulary_label_terms, migration 0032)
+    points to a label the key holds. A term without a link is hidden for every key:
+    with two labels of one name only one label can own the term, so the name of a
+    term gives no visibility (the review of PR 169, bug 1).
     """
     rows = conn.execute(
         "SELECT t.code FROM vocabulary_terms t"
         " JOIN vocabulary_schemes s ON s.id = t.scheme_id AND s.code = 'label'"
-        " JOIN entities e ON e.type = 'label' AND e.display_name = t.code"
-        " WHERE t.is_active AND e.id = ANY(%s::uuid[])",
+        " JOIN vocabulary_label_terms vlt ON vlt.term_id = t.id"
+        " JOIN entities e ON e.id = vlt.label_id AND e.type = 'label'"
+        " WHERE t.is_active AND vlt.label_id = ANY(%s::uuid[])",
         (list(scope.label_ids),),
     ).fetchall()
     return {r["code"] for r in rows}
@@ -328,6 +325,19 @@ def add_scheme(
     return {"code": code}
 
 
+def _usable_label_id(conn: psycopg.Connection, name: str, user_id: str) -> str | None:
+    """The label ID of a name among the labels the user can use, in a lower-case
+    compare. The code of a term is lower case by the code rule, and the name rule
+    makes a name unique among the labels of one user (the build plan, step 3)."""
+    row = conn.execute(
+        "SELECT id FROM entities WHERE type = 'label'"
+        " AND lower(display_name) = lower(%s)"
+        " AND id = ANY(%s::uuid[])",
+        (name, members.usable_label_ids(conn, user_id)),
+    ).fetchone()
+    return str(row["id"]) if row else None
+
+
 def add_term(
     conn: psycopg.Connection,
     scope: Scope,
@@ -351,6 +361,26 @@ def add_term(
             "A term code is lower case, of letters and numbers, with one underscore "
             "between the parts."
         )
+    label_id = None
+    if scheme == "label":
+        # The code of a term of the label scheme is the name of a label, and it
+        # resolves inside the labels of the user of the page or the key (answer 3 of
+        # the build plan): the name rule makes the name unique for the user, so an
+        # ambiguous name never reaches this path. The term links to that label by ID
+        # (vocabulary_label_terms, migration 0032).
+        if scope.user_id is None:
+            raise invalid("A term of the label scheme needs the user of the page or of the key.")
+        label_id = _usable_label_id(conn, code, scope.user_id)
+        if label_id is None:
+            raise invalid(
+                f"The label '{code}' is not a label of this user. "
+                "Make the label first, then add the term."
+            )
+        taken = conn.execute(
+            "SELECT 1 FROM vocabulary_label_terms WHERE label_id = %s", (label_id,)
+        ).fetchone()
+        if taken is not None:
+            raise invalid(f"The label '{code}' already has a term of the label scheme.")
     preferred = preferred or {}
     alternatives = alternatives or {}
     words = [code]
@@ -365,6 +395,11 @@ def add_term(
         (sid, code, (definition or "").strip() or None, broader, sort_order),
     ).fetchone()
     tid = row["id"]
+    if label_id is not None:
+        conn.execute(
+            "INSERT INTO vocabulary_label_terms (term_id, label_id) VALUES (%s, %s)",
+            (tid, label_id),
+        )
     for lang, lab in preferred.items():
         if lab and lab.strip():
             conn.execute(

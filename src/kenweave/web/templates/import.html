@@ -2,6 +2,7 @@
 {% block title %}Import vCard{% endblock %}
 {% block content %}
 <h1>Import a vCard file</h1>
+{% include "help/fold.html" %}
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 <p>Upload a <code>.vcf</code> file from Google Contacts, an iPhone or an Android phone. You see a preview first. The store writes nothing until you confirm.</p>
 {% if scope.can_write %}

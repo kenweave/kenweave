@@ -2,6 +2,7 @@
 {% block title %}Merge two records{% endblock %}
 {% block content %}
 <h1>Merge two records</h1>
+{% include "help/fold.html" %}
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 <form method="get">
   <div class="row">

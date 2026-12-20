@@ -17,6 +17,13 @@ def _hidden_person(conn, name: str) -> str:
         "INSERT INTO entities (type, display_name) VALUES ('label', %s) RETURNING id",
         (f"test-hidden-{uuid.uuid4().hex[:8]}",),
     ).fetchone()["id"]
+    # The label is a private label of the user of the ui key, as the store makes it,
+    # so the guard on key_labels (migration 0032) accepts the link.
+    ui_user = conn.execute("SELECT user_id FROM keys WHERE name = 'ui'").fetchone()["user_id"]
+    conn.execute(
+        "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+        (label_id, ui_user),
+    )
     person_id = conn.execute(
         "INSERT INTO entities (type, display_name) VALUES ('person', %s) RETURNING id",
         (name,),

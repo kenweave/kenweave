@@ -13,7 +13,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import keys, periods, requester, search, vocabulary
+from . import keys, members, periods, requester, search, vocabulary
 from .derived import ALL_RELATIONS, related_ids
 from .errors import StoreError, invalid, not_found  # noqa: F401  (callers import it here)
 from .periods import active
@@ -128,11 +128,13 @@ def _audit(
     # requester, so their rows hold no columns.
     info = requester.current_requester.get()
     conn.execute(
-        "INSERT INTO audit_log (key_id, tool, action, target_type, target_id, note_id,"
-        " old_values, new_values, on_behalf_of, requester_verified, requester_key)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO audit_log (key_id, user_id, tool, action, target_type, target_id,"
+        " note_id, old_values, new_values, on_behalf_of, requester_verified,"
+        " requester_key) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             scope.key_id,
+            # The user of the key (migration 0030). The scope reads it from the user.
+            scope.user_id,
             tool,
             action,
             target_type,
@@ -291,7 +293,7 @@ def related(
 def _birthday_list(
     conn: psycopg.Connection,
     scope: Scope,
-    label_id: str | None,
+    label_ids: list[str] | None,
     within: int,
     limit: int,
 ) -> list[dict]:
@@ -318,10 +320,11 @@ def _birthday_list(
         "   AND (e.birthday IS NOT NULL OR e.properties ->> 'birthday_no_year' IS NOT NULL)"
         # Decision 6: no reminder for a person who died, in any of the three forms.
         "   AND e.death_date IS NULL AND NOT (e.properties ? 'died')"
-        "   AND (%(label_id)s::uuid IS NULL"
+        "   AND (%(label_ids)s::uuid[] IS NULL"
         "        OR EXISTS (SELECT 1 FROM entity_labels el"
-        "                   WHERE el.entity_id = e.id AND el.label_id = %(label_id)s))",
-        _params(scope, label_id=label_id),
+        "                   WHERE el.entity_id = e.id"
+        "                     AND el.label_id = ANY(%(label_ids)s::uuid[])))",
+        _params(scope, label_ids=label_ids),
     ).fetchall()
     items: list[dict] = []
     for r in rows:
@@ -356,7 +359,7 @@ def find_person(
     limit: int = 10,
     log_miss: bool = False,
     needs_lookup: bool = False,
-    label: str | None = None,
+    label: str | list[str] | None = None,
     birthdays_within: int | None = None,
     skill: str | None = None,
     location: str | None = None,
@@ -368,12 +371,20 @@ def find_person(
     `needs_lookup` keeps only the people that need an automatic search: the people with no
     enrichment, or with a `checked_at` older than six months. They are never people with a
     birthday less than 18 years before the day of the store. `label` keeps the people with
-    that label of the key. `birthdays_within` keeps the people with a birthday from today
-    until today plus the days, and gives no search text.
+    one of the labels of the key; it takes a string or a list of strings.
+    `birthdays_within` keeps the people with a birthday from today until today plus the
+    days, and gives no search text.
     """
     query = query.strip() if query else None
+    label_ids = _resolve_find_person_labels(conn, scope, label)
     if not (
-        query or at or needs_lookup or label or skill or location or birthdays_within is not None
+        query
+        or at
+        or needs_lookup
+        or label_ids
+        or skill
+        or location
+        or birthdays_within is not None
     ):
         raise invalid(
             "The call has no search. Give one of: query, at, needs_lookup, label, skill, "
@@ -386,16 +397,15 @@ def find_person(
             "location. Use 'birthdays_within' alone, with the \"label\" if you want. "
             '{"birthdays_within": 7}'
         )
-    if needs_lookup and not label:
+    if needs_lookup and not label_ids:
         raise invalid(
             "The call has 'needs_lookup' without a 'label'. A lookup needs the label of the "
             'people to search, for example {"needs_lookup": true, "label": "work"}.'
         )
-    label_id = _resolve_label_name(conn, scope, label) if label else None
     if skill or location:
         scope.require_field("properties")
     if birthdays_within is not None:
-        return _birthday_list(conn, scope, label_id, birthdays_within, limit)
+        return _birthday_list(conn, scope, label_ids, birthdays_within, limit)
     if needs_lookup:
         scope.require_field("properties")
     allowed: set[str] | None = None
@@ -463,9 +473,10 @@ def find_person(
         f" SELECT {_ENTITY_COLS}, b.matched_on, b.score"
         " FROM best b JOIN vis ON vis.id = b.id JOIN entities e ON e.id = b.id"
         " WHERE (%(ids)s::uuid[] IS NULL OR b.id = ANY(%(ids)s::uuid[]))"
-        "   AND (%(label_id)s::uuid IS NULL"
+        "   AND (%(label_ids)s::uuid[] IS NULL"
         "        OR EXISTS (SELECT 1 FROM entity_labels el"
-        "                   WHERE el.entity_id = b.id AND el.label_id = %(label_id)s))"
+        "                   WHERE el.entity_id = b.id"
+        "                     AND el.label_id = ANY(%(label_ids)s::uuid[])))"
         "   AND (NOT %(needs_lookup)s::boolean"
         "        OR ((e.properties->'enrichment' IS NULL"
         "            OR (e.properties->'enrichment'->>'checked_at')::date"
@@ -489,7 +500,7 @@ def find_person(
             scope,
             q=query,
             ids=sorted(allowed) if allowed is not None else None,
-            label_id=label_id,
+            label_ids=label_ids,
             needs_lookup=needs_lookup,
             d=d,
             has_skill=bool(skill),
@@ -630,6 +641,57 @@ def _dropped_items(key: str, old_value: Any, new_value: Any) -> list[str | None]
     return []
 
 
+# The keys of the values of a source row, in the order of `_source_values` (the GDPR
+# plan, part 1). No other audit row holds these keys, so the keys name a source row.
+# The audit summary in ee/ uses the same constant to find the source rows.
+SOURCE_ROW_KEYS = ("field", "item", "kind", "url", "purpose", "obtained_on", "status", "notice_due")
+
+
+def _source_values(
+    field: str,
+    item: str | None,
+    kind: str,
+    url: str | None,
+    purpose: str | None,
+    obtained_on: str,
+    status: str,
+    notice_due: str | None,
+) -> dict:
+    """The values of a source row, from the keys of SOURCE_ROW_KEYS.
+
+    The new values and the old values of the audit row of a source use this one map, so
+    the keys stay in one place and the stored rows keep their shape.
+    """
+    return dict(
+        zip(
+            SOURCE_ROW_KEYS,
+            (field, item, kind, url, purpose, obtained_on, status, notice_due),
+            strict=True,
+        )
+    )
+
+
+def _source_group(target_type: str, field: str | None) -> str:
+    """The field group a source needs to show (the leak rule of the sources, the GDPR
+    plan, part 1): a source shows only where its value shows.
+
+    - The source of a member_of link needs the group relations.
+    - The source of a note needs the group notes, with the note rule for the row.
+    - The source of the field channels needs the group channels.
+    - Each other field needs the group properties.
+
+    `_source_rows_for` of the core and the audit summary in ee/ use this one map, so the
+    rule of the two cannot drift.
+    """
+    if target_type == "relation":
+        return "relations"
+    if field == "note":
+        return "notes"
+    if field == "channels":
+        return "channels"
+    return "properties"
+
+
 def _record_source(
     conn: psycopg.Connection,
     scope: Scope,
@@ -656,16 +718,10 @@ def _record_source(
         due = _notice_due_for_target(conn, target_type, target_id, day)
     else:
         due = None
-    values = {
-        "field": field,
-        "item": item,
-        "kind": src["kind"],
-        "url": src["url"],
-        "purpose": src["purpose"],
-        "obtained_on": day.isoformat(),
-        "status": status,
-        "notice_due": due.isoformat() if due else None,
-    }
+    values = _source_values(
+        field, item, src["kind"], src["url"], src["purpose"],
+        day.isoformat(), status, due.isoformat() if due else None,
+    )  # fmt: skip
     old = _source_row(conn, target_type, target_id, field, item)
     if old is None:
         conn.execute(
@@ -697,16 +753,11 @@ def _record_source(
         and old["notice_due"] == due
     ):
         return
-    old_values = {
-        "field": field,
-        "item": item,
-        "kind": old["kind"],
-        "url": old["url"],
-        "purpose": old["purpose"],
-        "obtained_on": old["obtained_on"].isoformat(),
-        "status": old["status"],
-        "notice_due": old["notice_due"].isoformat() if old["notice_due"] else None,
-    }
+    old_values = _source_values(
+        field, item, old["kind"], old["url"], old["purpose"],
+        old["obtained_on"].isoformat(), old["status"],
+        old["notice_due"].isoformat() if old["notice_due"] else None,
+    )  # fmt: skip
     # A notice already given stays given. A change of the kind away from web or
     # other_person clears the notice state of the source.
     conn.execute(
@@ -763,6 +814,7 @@ def _source_rows_for(conn: psycopg.Connection, scope: Scope | None, person_id: s
       - The source of a value of a field group needs that group.
       - The source of a member_of link needs the group relations and both ends visible.
       - The source of a note needs the note rule and the group notes.
+    The group of each source comes from `_source_group`, the one map of the rule.
     The url and the purpose are part of the source, so they hide with it: the answer of
     get_person gives them nowhere.
     """
@@ -775,10 +827,10 @@ def _source_rows_for(conn: psycopg.Connection, scope: Scope | None, person_id: s
         (person_id,),
     ).fetchall()
     for r in rows:
-        group = "channels" if r["field"] == "channels" else "properties"
+        group = _source_group("entity", r["field"])
         if scope is None or scope.can_see(group):
             out.append(dict(r))
-    if scope is None or scope.can_see("relations"):
+    if scope is None or scope.can_see(_source_group("relation", "member_of")):
         rows = conn.execute(
             "SELECT fs.id, fs.field, fs.item, fs.kind, fs.url, fs.purpose, fs.obtained_on,"
             " fs.status, fs.notice_due, fs.notice_given_on, r.subject_id, r.object_id"
@@ -809,7 +861,7 @@ def _source_rows_for(conn: psycopg.Connection, scope: Scope | None, person_id: s
                         )
                     }
                 )
-    if scope is None or scope.can_see("notes"):
+    if scope is None or scope.can_see(_source_group("entity", "note")):
         note_ids = [
             str(r["id"])
             for r in conn.execute(
@@ -1651,8 +1703,9 @@ def review_action_checks(
          maps to the person of a store key, and a key of another bot can hold the
          admin as its person, so a review asked over a bot would count as the
          review of that admin. `schedule:` matches no person. Both are refused.
-      4. That person is the person of an active key of the kind person with the role
-         admin. The bot gives no one more than the web app gives them.
+      4. That person is the person of an active key of the kind person, and the user
+         of that key is an active admin (migration 0030: the role lives on the user).
+         The bot gives no one more than the web app gives them.
       5. That person key and the bot key both see the target person.
     """
     info = info or {}
@@ -1664,8 +1717,9 @@ def review_action_checks(
     if matched is None:
         raise StoreError("forbidden", _REVIEW_FORBIDDEN)
     admin_keys = conn.execute(
-        "SELECT id FROM keys"
-        " WHERE person_id = %s::uuid AND kind = 'person' AND role = 'admin' AND active",
+        "SELECT k.id FROM keys k JOIN users u ON u.id = k.user_id"
+        " WHERE k.person_id = %s::uuid AND k.kind = 'person' AND k.active"
+        " AND u.active AND u.role = 'admin'",
         (matched,),
     ).fetchall()
     if not any(_key_sees_entity(conn, str(k["id"]), person_id) for k in admin_keys):
@@ -2415,14 +2469,17 @@ def _label_example_text(conn: psycopg.Connection, scope: Scope) -> str:
 def _resolve_audience(conn: psycopg.Connection, scope: Scope, audience: str) -> str:
     """The label ID of the audience name.
 
-    The name matches a label the key holds, case-insensitive. A name the key does not
-    hold and a name that is no label give the same `not_found` answer (the leak rule).
+    The name matches a label the key holds, case-insensitive, and it resolves among
+    the labels of the key only (migration 0030: two users can each have a private
+    `work` label). A name the key does not hold and a name that is no label give the
+    same `not_found` answer (the leak rule).
     """
     rows = conn.execute(
-        "SELECT id FROM entities WHERE type = 'label' AND lower(display_name) = lower(%s)",
-        (audience,),
+        "SELECT id FROM entities WHERE type = 'label' AND lower(display_name) = lower(%s)"
+        " AND id = ANY(%s::uuid[])",
+        (audience, list(scope.label_ids)),
     ).fetchall()
-    held = [str(r["id"]) for r in rows if str(r["id"]) in scope.label_ids]
+    held = [str(r["id"]) for r in rows]
     if len(held) != 1:
         raise not_found(
             f"The 'audience' '{audience}' is not a label of this key. "
@@ -2436,19 +2493,61 @@ def _resolve_label_name(
 ) -> str:
     """The label ID of the `label` input of find_person, as the audience of add_note.
 
-    The name matches a label the key holds, case-insensitive. A name the key does not
-    hold and a name that is no label give the same `not_found` answer (the leak rule).
+    The name matches a label the key holds, case-insensitive, and it resolves among
+    the labels of the key only (migration 0030: two users can each have a private
+    `work` label). A name the key does not hold and a name that is no label give the
+    same `not_found` answer (the leak rule).
     """
     rows = conn.execute(
-        "SELECT id FROM entities WHERE type = 'label' AND lower(display_name) = lower(%s)",
-        (name,),
+        "SELECT id FROM entities WHERE type = 'label' AND lower(display_name) = lower(%s)"
+        " AND id = ANY(%s::uuid[])",
+        (name, list(scope.label_ids)),
     ).fetchall()
-    held = [str(r["id"]) for r in rows if str(r["id"]) in scope.label_ids]
+    held = [str(r["id"]) for r in rows]
     if len(held) != 1:
-        raise not_found(
-            f"The '{arg}' '{name}' is not a label of this key. " + _label_example_text(conn, scope)
+        text = f"The '{arg}' '{name}' is not a label of this key. " + _label_example_text(
+            conn, scope
         )
+        if arg == "label":
+            text += _label_list_example_text(conn, scope)
+        raise not_found(text)
     return held[0]
+
+
+def _label_list_example_text(conn: psycopg.Connection, scope: Scope) -> str:
+    """The sentence that shows a list of two labels the key holds, or no sentence.
+
+    A small model may send two labels as one text, as "family, daycare". The sentence
+    shows the list form with labels the model can copy. A key with one label gets none.
+    """
+    rows = conn.execute(
+        "SELECT display_name FROM entities WHERE type = 'label' AND id = ANY(%s::uuid[])"
+        " ORDER BY display_name LIMIT 2",
+        (list(scope.label_ids),),
+    ).fetchall()
+    if len(rows) < 2:
+        return ""
+    names = ", ".join(f'"{r["display_name"]}"' for r in rows)
+    return f' For more labels, give a list: {{"label": [{names}]}}.'
+
+
+def _resolve_find_person_labels(
+    conn: psycopg.Connection, scope: Scope, label: str | list[str] | None
+) -> list[str] | None:
+    """The label IDs of the `label` input of find_person, as a list or None.
+
+    A string resolves as one label, as before. A list resolves each name and keeps
+    the order without doubles. An empty list gives `invalid_input`.
+    """
+    if label is None:
+        return None
+    names = [label] if isinstance(label, str) else list(label)
+    if not names:
+        raise invalid(
+            "The 'label' is an empty list. Give a label the key holds, "
+            'for example {"label": "family"}.'
+        )
+    return list(dict.fromkeys(_resolve_label_name(conn, scope, name) for name in names))
 
 
 def _resolve_labels(conn: psycopg.Connection, scope: Scope, names: list[str]) -> list[str]:
@@ -2563,6 +2662,78 @@ def set_note_audience(conn: psycopg.Connection, scope: Scope, note_id: str, labe
         old={"label": old_name} if old_name else None, new={"label": new_name},
     )  # fmt: skip
     return {"label": new_name}
+
+
+def set_note_text(
+    conn: psycopg.Connection,
+    scope: Scope,
+    note_id: str,
+    text: str,
+    audit_tool: str = "update_note",
+    own_note_only: bool = False,
+) -> dict:
+    """Set the text of a note. The web app and the tool `add_note` use it.
+
+    The key needs write access and the field group `notes`. The note must be visible
+    to the key: a hidden note and an unknown ID give the same `not_found` (the leak
+    rule). A change of the text changes only the text: the date, the due date, the
+    audience, the source, the links and the author stay.
+
+    With `own_note_only` (the tool path, the answer of 2026-12-18), only the key that
+    wrote the note may change the text: the store compares `entities.created_by` with
+    the key. A note of another key gives `forbidden`, and the text sends the user to
+    the web app. This is no leak: the key already sees the note. The web app keeps
+    the wide rule: each key that sees the note may change the text.
+
+    The text follows the checks of `add_note`: it is stripped, and an empty text gives
+    `invalid_input`. A repeat call with the same text changes nothing and writes no
+    audit row, as `set_note_audience` does. One audit row holds the old and the new
+    text for each change, with the tool name of the caller in `audit_tool`: the tool
+    path gives `add_note`, the web route gives `update_note`.
+    """
+    scope.require_write()
+    scope.require_field("notes")
+    if not _is_uuid(note_id):
+        raise not_found()
+    row = conn.execute(
+        "SELECT * FROM entities WHERE id = %s AND type = 'note'", (note_id,)
+    ).fetchone()
+    if row is None:
+        raise not_found()
+    linked = [
+        str(r["entity_id"])
+        for r in conn.execute("SELECT entity_id FROM note_links WHERE note_id = %s", (note_id,))
+    ]
+    found = _visible_entities(conn, scope, [note_id] + linked)
+    if any(i not in found for i in [note_id] + linked):
+        raise not_found()
+    # The narrow rule of the tool path: only the key that wrote the note. The check
+    # comes after the visibility check, so a hidden note gives not_found, not
+    # forbidden (the leak rule).
+    if own_note_only:
+        writer = row["created_by"]
+        if writer is None or str(writer) != scope.key_id:
+            raise StoreError(
+                "forbidden",
+                "This key did not write the note. Only the key that wrote a note can "
+                "change its text. Change the text in the web app.",
+            )
+    text = text.strip()
+    if not text:
+        raise invalid("The note text is empty.")
+    n = conn.execute(
+        "SELECT date, text, source_id, due_on FROM notes WHERE entity_id = %s", (note_id,)
+    ).fetchone()
+    assert n is not None
+    if n["text"] == text:
+        # A repeat call with the same text changes nothing and writes no audit row.
+        return _note_dict(conn, scope, note_id, n["date"], n["text"], n["source_id"], n["due_on"])
+    conn.execute("UPDATE notes SET text = %s WHERE entity_id = %s", (text, note_id))
+    _audit(
+        conn, scope, audit_tool, "update", "entity", note_id,
+        old={"text": n["text"]}, new={"text": text},
+    )  # fmt: skip
+    return _note_dict(conn, scope, note_id, n["date"], text, n["source_id"], n["due_on"])
 
 
 # --- reads for the web app ---------------------------------------------------------------
@@ -2706,8 +2877,63 @@ def list_people(
     label_id: str | None = None,
     offset: int = 0,
     limit: int = 50,
+    columns: bool = False,
 ) -> dict:
-    """Browse the visible people. With a query, the answer follows the search order."""
+    """Browse the visible people. With a query, the answer follows the search order.
+
+    With `columns`, each person of the page also gets `labels` (the labels that the key
+    holds) and, if the key reads the field group `address`, `households` (the current
+    households). Two queries serve the whole page. The default keeps the short form.
+    """
+    page = _list_people_page(conn, scope, query, label_id, offset, limit)
+    if columns:
+        _add_list_columns(conn, scope, page["people"])
+    return page
+
+
+def _add_list_columns(conn: psycopg.Connection, scope: Scope, people: list[dict]) -> None:
+    """Add the label and household columns of the People list to the people of one page."""
+    ids = [p["id"] for p in people]
+    labels: dict[str, list[dict]] = {i: [] for i in ids}
+    households: dict[str, list[dict]] = {i: [] for i in ids}
+    if ids:
+        # The leak rule: only the labels in the scope of the key come out.
+        for r in conn.execute(
+            "SELECT el.entity_id, l.id, l.display_name FROM entity_labels el"
+            " JOIN entities l ON l.id = el.label_id"
+            " WHERE el.entity_id = ANY(%s::uuid[]) AND l.id = ANY(%s::uuid[])"
+            " ORDER BY lower(l.display_name), l.id",
+            (ids, list(scope.label_ids)),
+        ):
+            labels[str(r["entity_id"])].append({"id": str(r["id"]), "name": r["display_name"]})
+        if scope.can_see("address"):
+            # The same rule as `_household_of`: a `lives_at` link to a visible place. The
+            # column shows the current links only.
+            sql = (
+                # SQL: only constants of the code go into this string.
+                f"WITH {VISIBLE_CTE} SELECT r.subject_id, e.id, e.display_name AS name"  # noqa: S608
+                " FROM relations r JOIN entities e ON e.id = r.object_id JOIN vis ON vis.id = e.id"
+                " WHERE r.predicate = 'lives_at' AND r.subject_id = ANY(%(ids)s::uuid[])"
+                f" AND ({active('r')})"
+                " ORDER BY r.start_date NULLS LAST, r.id"
+            )
+            params = _params(scope, ids=ids, d=periods.today())
+            for r in conn.execute(sql, params).fetchall():
+                households[str(r["subject_id"])].append({"id": str(r["id"]), "name": r["name"]})
+    for p in people:
+        p["labels"] = labels[p["id"]]
+        if scope.can_see("address"):
+            p["households"] = households[p["id"]]
+
+
+def _list_people_page(
+    conn: psycopg.Connection,
+    scope: Scope,
+    query: str | None,
+    label_id: str | None,
+    offset: int,
+    limit: int,
+) -> dict:
     if label_id is not None and label_id not in scope.label_ids:
         raise not_found()
     if query and query.strip():
@@ -2735,11 +2961,40 @@ def list_people(
 
 
 def list_places(
-    conn: psycopg.Connection, scope: Scope, category: str | None = None, label_id: str | None = None
+    conn: psycopg.Connection,
+    scope: Scope,
+    query: str | None = None,
+    category: str | None = None,
+    label_id: str | None = None,
 ) -> list[dict]:
-    """The visible places, with the category and the address if the key may read it."""
+    """The visible places, with the category and the address if the key may read it.
+
+    With a query, the answer follows the search order of `find_place`, as `list_people`
+    follows `find_person`. The label filter works with a query too. The rows keep the
+    same fields as without a query, so the template sees no difference.
+    """
     if label_id is not None and label_id not in scope.label_ids:
         raise not_found()
+    if query and query.strip():
+        found = [f["place"] for f in find_place(conn, scope, query=query, limit=500)]
+        if label_id is not None:
+            rows = conn.execute(
+                "SELECT entity_id FROM entity_labels WHERE label_id = %s", (label_id,)
+            ).fetchall()
+            keep = {str(r["entity_id"]) for r in rows}
+            found = [p for p in found if p["id"] in keep]
+        # `find_place` gives the short search form. The full row gives the fields of
+        # `_ref` (the type and the description), as in the list without a query.
+        rows = _visible_entities(conn, scope, [p["id"] for p in found], "place")
+        return [
+            {
+                **_ref(rows[p["id"]]),
+                "category": p["category"],
+                "address": p["address"],
+            }
+            for p in found
+            if p["id"] in rows
+        ]
     rows = conn.execute(
         # SQL: only constants of the code go into this string.
         f"WITH {VISIBLE_CTE} SELECT {_ENTITY_COLS} FROM entities e JOIN vis ON vis.id = e.id"  # noqa: S608
@@ -5155,6 +5410,13 @@ def delete_place(conn: psycopg.Connection, scope: Scope, place_id: str) -> dict:
     """
     scope.require_write()
     row = _one_visible(conn, scope, place_id, "place")
+    # A delete by a user takes the labels the key can use. The place stays for the
+    # other users when a label of another user stays on it. Then the place does not
+    # go, no link breaks, and the answer is the same.
+    drop, remaining = _labels_to_drop(conn, scope, place_id)
+    if remaining:
+        _remove_entity_labels(conn, scope, place_id, drop, "delete_place")
+        return {"deleted": place_id}
     holders: list[tuple[str, str]] = []
     for r in conn.execute(
         "SELECT subject_id, object_id FROM relations WHERE subject_id = %s OR object_id = %s",
@@ -5361,6 +5623,12 @@ def delete_note(conn: psycopg.Connection, scope: Scope, note_id: str) -> dict:
     found = _visible_entities(conn, scope, [note_id] + linked)
     if any(i not in found for i in [note_id] + linked):
         raise not_found()
+    # A delete by a user takes the labels the key can use. The note stays for the
+    # other users when a label of another user stays on it, and the answer is the same.
+    drop, remaining = _labels_to_drop(conn, scope, note_id)
+    if remaining:
+        _remove_entity_labels(conn, scope, note_id, drop, "delete_note")
+        return {"deleted": note_id}
     # A relation or a note that names the note keeps no broken source after the delete.
     for r in conn.execute("SELECT id FROM relations WHERE source_id = %s", (note_id,)).fetchall():
         _audit(
@@ -5451,6 +5719,97 @@ def _audit_for(
         _audit(conn, scope, tool, action, target_type, target_id, note_id=note_id, old=old, new=new)
 
 
+def _labels_to_drop(
+    conn: psycopg.Connection, scope: Scope | None, entity_id: str
+) -> tuple[list[str], list[str]]:
+    """The labels of an entity that the caller may take, and the labels that stay.
+
+    A delete by a user takes the labels the key can use (the labels of the scope). The
+    labels of another user stay, and the record stays for them. The operator of the
+    CLI (scope None) can use every label, so nothing stays and the delete path removes
+    the record, as the GDPR delete does.
+    """
+    all_labels = [
+        str(r["label_id"])
+        for r in conn.execute(
+            "SELECT label_id FROM entity_labels WHERE entity_id = %s", (entity_id,)
+        ).fetchall()
+    ]
+    if scope is None:
+        return all_labels, []
+    if scope.user_id is not None:
+        # The labels the user can use (members.usable_label_ids): the private labels
+        # the user owns, and the shared labels the user is a member of. A bot key of a
+        # single-user install holds a subset, but its user can use every label, so the
+        # delete takes them all and the record goes.
+        usable = {str(x) for x in members.usable_label_ids(conn, scope.user_id)}
+    else:
+        # A scope built by hand in a test, with no user of its own: the labels of the
+        # scope are the labels the delete takes.
+        usable = {str(x) for x in scope.label_ids}
+    drop = [lid for lid in all_labels if lid in usable]
+    remaining = [lid for lid in all_labels if lid not in usable]
+    return drop, remaining
+
+
+def _remove_entity_labels(
+    conn: psycopg.Connection,
+    scope: Scope | None,
+    entity_id: str,
+    label_ids: list[str],
+    tool: str,
+) -> None:
+    """Take labels off an entity that stays, with one audit row.
+
+    The record survives for the other users, so no redact and no cascade: the entity
+    keeps its rows, its relations and its sources, and loses only these labels. The
+    answer to the caller stays the same as a full delete.
+    """
+    if not label_ids:
+        return
+    names = [
+        str(r["display_name"])
+        for r in conn.execute(
+            "SELECT display_name FROM entities WHERE id = ANY(%s::uuid[])", (label_ids,)
+        ).fetchall()
+    ]
+    _audit_for(
+        conn, scope, tool, "update", "entity", entity_id, old={"labels": names}
+    )  # fmt: skip
+    conn.execute(
+        "DELETE FROM entity_labels WHERE entity_id = %s AND label_id = ANY(%s::uuid[])",
+        (entity_id, label_ids),
+    )
+
+
+def _drop_person_notes(
+    conn: psycopg.Connection, scope: Scope | None, person_id: str, drop: list[str]
+) -> None:
+    """The notes of a person that survives the partial delete (change 4 of the build).
+
+    A note that holds only the labels the user takes goes with the delete: the user
+    asked for it, and no other user can see the note. Its sources go first and the
+    audit row keeps the copy, as the note delete does. A note with other labels loses
+    only the taken labels, as the record does. The relations stay.
+    """
+    drop_set = set(drop)
+    for nid in _note_ids_of(conn, person_id):
+        note_labels = [
+            str(r["label_id"])
+            for r in conn.execute(
+                "SELECT label_id FROM entity_labels WHERE entity_id = %s", (nid,)
+            ).fetchall()
+        ]
+        if not [lid for lid in note_labels if lid not in drop_set]:
+            _clear_sources_of(conn, scope, "delete_note", [nid])
+            _remove_sources(conn, "entity", nid)
+            _note_delete_rows(conn, scope, [nid])
+            conn.execute("DELETE FROM entities WHERE id = %s", (nid,))
+        else:
+            note_drop = [lid for lid in note_labels if lid in drop_set]
+            _remove_entity_labels(conn, scope, nid, note_drop, "delete_note")
+
+
 def _require_person_id(conn: psycopg.Connection, scope: Scope | None, person_id: str) -> str:
     """The ID of a visible person, or not_found. A hidden ID gives the same answer as an
     unknown ID, as the other lookups (the leak rule)."""
@@ -5474,6 +5833,11 @@ def _note_delete_rows(conn: psycopg.Connection, scope: Scope | None, note_ids: l
 
     The rows are written before the redact, so the redact blanks their values: the text
     of a note can name the person, and no row keeps it after the action.
+
+    The rows of the operator hold the label IDs, not the names (migration 0030): an
+    operator row has no user, and a label name resolves inside the user of the row.
+    The IDs never clash between two users. The redact blanks the row in the same
+    transaction; the IDs are correct by construction.
     """
     for nid in note_ids:
         n = conn.execute(
@@ -5481,10 +5845,14 @@ def _note_delete_rows(conn: psycopg.Connection, scope: Scope | None, note_ids: l
         ).fetchone()
         assert n is not None
         label_rows = conn.execute(
-            "SELECT l.display_name FROM entity_labels el JOIN entities l ON l.id = el.label_id"
-            " WHERE el.entity_id = %s",
+            "SELECT l.id, l.display_name FROM entity_labels el"
+            " JOIN entities l ON l.id = el.label_id WHERE el.entity_id = %s",
             (nid,),
         ).fetchall()
+        if scope is None:
+            labels = [str(r["id"]) for r in label_rows]
+        else:
+            labels = [r["display_name"] for r in label_rows]
         linked = [
             str(r["entity_id"])
             for r in conn.execute("SELECT entity_id FROM note_links WHERE note_id = %s", (nid,))
@@ -5496,7 +5864,7 @@ def _note_delete_rows(conn: psycopg.Connection, scope: Scope | None, note_ids: l
                 "text": n["text"],
                 "source_id": str(n["source_id"]) if n["source_id"] else None,
                 "linked": linked,
-                "labels": [r["display_name"] for r in label_rows],
+                "labels": labels,
             },
         )  # fmt: skip
 
@@ -5601,6 +5969,14 @@ def delete_person(conn: psycopg.Connection, scope: Scope | None, person_id: str)
     if scope is not None:
         scope.require_write()
     pid = _require_person_id(conn, scope, person_id)
+    # A delete by a user takes the labels the key can use. The person stays for the
+    # other users when a label of another user stays on it. The notes that hold only
+    # the taken labels go with the delete; the relations stay. The answer is the same.
+    drop, remaining = _labels_to_drop(conn, scope, pid)
+    if remaining:
+        _remove_entity_labels(conn, scope, pid, drop, "delete_person")
+        _drop_person_notes(conn, scope, pid, drop)
+        return {"deleted": pid}
     _close_open_erasures(conn, scope, pid)
     note_ids = _note_ids_of(conn, pid)
     # The sources go before the notes: a relation or a note that names the person or one
@@ -5707,8 +6083,8 @@ def _export_audit_rows(conn: psycopg.Connection, scope: Scope | None, person_id:
     from . import audit_values
 
     rows = conn.execute(
-        "SELECT a.at, a.key_id, k.name AS key_name, a.tool, a.action, a.target_type,"
-        " a.target_id, a.old_values, a.new_values"
+        "SELECT a.at, a.key_id, a.user_id, k.name AS key_name, a.tool, a.action,"
+        " a.target_type, a.target_id, a.old_values, a.new_values"
         " FROM audit_log a LEFT JOIN keys k ON k.id = a.key_id"
         " WHERE (a.target_type = 'entity' AND a.target_id = %s::uuid)"
         " OR (a.old_values::text LIKE '%%' || %s || '%%')"
@@ -5732,7 +6108,10 @@ def _export_audit_rows(conn: psycopg.Connection, scope: Scope | None, person_id:
             # The row of the person: the values, filtered by the field groups, as now.
             entry["target_id"] = person_id
             for key, col in (("old", row["old_values"]), ("new", row["new_values"])):
-                values = audit_values._filter_values(conn, scope, col)
+                # The label names of the row resolve among the labels of the user of
+                # the row (migration 0030). A row without a user keeps the global
+                # lookup: the operator rows of an old delete or forget.
+                values = audit_values._filter_values(conn, scope, col, row.get("user_id"))
                 if row["tool"] == "merge_person" and isinstance(values, dict):
                     # The merge row of the person names the merged person, and the file
                     # holds no data of other people (GDPR article 15(4)).

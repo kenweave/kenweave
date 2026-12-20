@@ -28,13 +28,52 @@ h2 { font-size: 1.15rem; margin: 0 0 .75rem; }
 /* The key name and the theme toggle sit at the right end of the nav bar. */
 .navbar { position: sticky; top: 0; z-index: 1; }
 .navbar-links { flex: 1 1 auto; }
-@media (width <= 700px) { .navbar { position: static; } }
+/* The review of PR 176 (point 2): on a narrow window the right part of the bar
+   wraps below the links, so no trigger leaves the screen. The dropdowns anchor
+   to the right edge of their trigger (inset-inline-end below), so they grow to
+   the left and stay inside the screen. */
+@media (width <= 700px) {
+  .navbar { position: static; }
+  .navbar-end { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+/* The user menu and the Settings menu (the menus build of 2026-12-16): two
+   <details> menus without a script. The dropdown sits under the trigger; the
+   next click on the trigger closes it, and a link loads a new page. */
+.menu { position: relative; }
+.menu > summary { list-style: none; cursor: pointer; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu > summary:hover { color: var(--link); }
+.menu > summary[aria-current="page"] { color: var(--text-main); }
+.nav-help { color: var(--link); text-decoration: none; }
+.nav-help:hover { text-decoration: underline; }
+.nav-help[aria-current="page"] { color: var(--text-main); }
+.menu-items { position: absolute; inset-inline-end: 0; top: calc(100% + .3rem); z-index: 3; min-width: 13rem; display: flex; flex-direction: column; gap: .1rem; padding: .4rem; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; }
+/* The items of the menus (the build of 2026-12-17): every item looks the
+   same, with the normal text color and no underline. The item of the current
+   page is bold. The line separates the pages from the account actions. */
+.menu-items a { padding: .35rem .5rem; border-radius: 6px; white-space: nowrap; color: var(--text-main); text-decoration: none; }
+.menu-items a:hover { background: var(--secondary); }
+.menu-items a[aria-current="page"] { font-weight: 700; }
+/* The line uses --secondary-active, not --border-color: in the dark theme
+   --border-color is almost the color of the menu, and the line does not show. */
+.menu-items hr { border: 0; border-top: 1px solid var(--secondary-active); margin: .3rem 0; }
+.menu-items form { margin: .2rem 0 0; }
+/* "Log out" keeps the POST form with the CSRF token; the button gets the item
+   style: no border, no button background, the same font and padding, the text
+   on the left, and the full width of the menu. */
+.menu-items .menu-btn { display: block; width: 100%; text-align: left; padding: .35rem .5rem; border: 0; border-radius: 6px; background: none; color: var(--text-main); font: inherit; white-space: nowrap; cursor: pointer; }
+.menu-items .menu-btn:hover { background: var(--secondary); }
 
 /* Form controls: a label above its control, controls as wide as their cell. */
 label { display: block; margin: .6rem 0 .15rem; color: var(--text-muted); font-size: .9rem; }
 .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: flex-start; margin-bottom: .4rem; }
 .row > * { flex: 1 1 8rem; }
 .row > .narrow { flex: 0 1 6rem; }
+/* The label dropdown of the search bars: wide enough for "All labels" and a typical
+   label name. The row wraps, so on a narrow screen it moves to its own line and
+   the search field keeps its width. */
+.row > .label-filter { flex: 0 0 12rem; max-width: 100%; }
 .select[multiple] { padding: .25rem; }
 .input.w-6 { width: 6em; }
 .check { display: inline-block; margin: .3rem 1rem .3rem 0; }
@@ -53,7 +92,84 @@ label { display: block; margin: .6rem 0 .15rem; color: var(--text-muted); font-s
 .small { font-size: .9rem; }
 .alert.small { font-size: .9rem; }
 .pill { margin-inline-start: .35rem; font-weight: 500; }
+/* The badge of the paid hints (step 7 of the multi-user plan): a small mark
+   next to a menu item of a free install. */
+.badge { display: inline-block; margin-inline-start: .3rem; padding: .05rem .35rem; border: 1px solid var(--secondary-active); border-radius: 4px; background: var(--secondary); color: var(--text-muted); font-size: .7rem; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; vertical-align: middle; }
 details > summary { cursor: pointer; color: var(--link); }
 
 /* The names are the important part of the people list, so they get a heavier font. */
 .people-list a { font-weight: 500; }
+.people-list th { text-align: start; color: var(--text-muted); font-weight: 500; }
+/* The Labels and Household columns of the people list hide below 40rem, and the
+   name stays (the answer of 2026-12-18). */
+@media (width < 40rem) { .people-list .col-extra { display: none; } }
+/* The household link is a link in the normal weight: the name stays the heavy part. */
+.people-list td.col-extra a { font-weight: 400; }
+
+/* The page grid and the page card (step 1 of the help plan): the main column
+   of today stays in the center, and the card uses the free space at the right
+   (the answer of 2026-12-17). The grid holds for the class has-card only (the
+   review of PR 194): a page without a card keeps the layout of today, and its
+   main column stays in the center. Three widths: at 96rem and more, three columns
+   hold the card beside the main column, and the main column stays at the same
+   place as today; between 78rem and 96rem, the pair of the main column and
+   the card stays in the center; below 78rem, the fold below the page heading
+   shows and the aside hides. The two copies of the card hide with
+   display: none, so a screen reader reads the card one time (the answer 6 of
+   2026-12-17). The <details> element needs no script, as the CSP
+   script-src 'self' holds. */
+.page-fold { margin: .5rem 0 1rem; }
+.page-aside { display: none; }
+@media (width >= 78rem) {
+  .page.has-card { display: grid; grid-template-columns: min(56rem, 100%) 18rem; justify-content: center; column-gap: 2rem; }
+  .page-fold { display: none; }
+  /* The rule main { margin: 0 auto } shrinks a grid item to its content, as
+     auto margins do in a grid (the bug of the People page: a column of 424px).
+     The grid column holds the width and the centering, so main fills the column.
+     The card starts level with the first content below the h1 (the answer of
+     2026-12-18). The offset is fixed for all pages: the top padding of main
+     (1rem), the top margin of the h1 (1rem), the line of the h1 (1.75rem with
+     line-height 1.5) and its bottom margin (1rem). Change it with the h1.
+     The card has no top margin here, as a grid item does not collapse it. */
+  .page.has-card > main { margin: 0; width: 100%; }
+  .page-aside > .card { margin-top: 0; }
+  .page-aside { display: block; position: sticky; top: 4rem; margin-top: calc(3rem + 1.75rem * 1.5); align-self: start; justify-self: start; width: 18rem; }
+}
+@media (width >= 96rem) {
+  .page.has-card { grid-template-columns: minmax(0, 1fr) min(56rem, 100%) minmax(0, 1fr); }
+  .page.has-card > main { grid-column: 2; }
+  .page-aside { grid-column: 3; }
+}
+
+/* The empty state (step 2 of the help plan): the box in place of a table with
+   no rows. One sentence and one or two actions (the plan, part 2). The block
+   reuses the card box of the design system, and web.css holds the size and
+   the muted color, so the page content stays first. It needs no script and no
+   inline style, as the CSP script-src 'self' holds. */
+.empty-state { margin: 1rem 0; padding: 1.25rem 1.5rem; color: var(--text-muted); }
+.empty-state p { margin: .3rem 0; }
+
+/* The page card (step 1 of the help plan): the class card of the design
+   system with a muted text color, so the page content stays first (the plan,
+   part 1). A card holds at most 80 words. */
+.help-card { color: var(--text-muted); font-size: .95rem; }
+.help-card h2 { font-size: 1rem; margin: 1rem 0 .3rem; }
+.help-card h2:first-child { margin-top: 0; }
+.help-card p { margin: .3rem 0; }
+.help-card ul { margin: .3rem 0; padding-inline-start: 1.2rem; }
+.help-card li { margin: .2rem 0; }
+.page-fold > summary { margin: .2rem 0; }
+.page-fold .help-card { margin: .5rem 0 0; }
+
+/* The guide text (step 1 of the help plan): the rendered Markdown of
+   docs/guides/, with an id on each h2 heading (the cards link to the id). */
+.guide-body h2 { margin: 1.5rem 0 .5rem; }
+.guide-body p { margin: .5rem 0; }
+.guide-body ol { margin: .5rem 0; padding-inline-start: 1.5rem; }
+.guide-body li { margin: .3rem 0; }
+.guide-body pre { overflow-x: auto; }
+
+/* The help index: the list of the guides on /help. */
+.help-list { margin: .5rem 0; padding-inline-start: 1.2rem; }
+.help-list li { margin: .6rem 0; }
+.help-list .muted { display: block; font-size: .9rem; }

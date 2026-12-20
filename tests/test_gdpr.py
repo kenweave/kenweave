@@ -24,7 +24,7 @@ from kenweave.scope import FIELD_GROUPS, authenticate, hash_key
 from kenweave.seed import DEV_KEYS
 from kenweave.web.app import build_ui_app
 
-from .conftest import World, _fresh_database, set_db_settings
+from .conftest import World, _fresh_database, login_as, make_key, set_db_settings, web_user
 
 HOST = "127.0.0.1:8090"
 ORIGIN = f"http://{HOST}"
@@ -46,9 +46,18 @@ def pool(world):
     pool.close()
 
 
+_SESSIONS: dict[str, tuple[str, str]] = {}
+
+
 def make_client(pool, key: str | None = DEV_KEYS["ui"], **kw) -> TestClient:
-    app = build_ui_app(pool, key, hosts=(HOST, "localhost:8090"), **kw)
-    return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    # Step 2: the web app acts through sessions. The client logs in as a user
+    # whose web key copies the scope of the given key.
+    app = build_ui_app(pool, hosts=(HOST, "localhost:8090"), **kw)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    if key is not None:
+        login_name, password = web_user(pool, key, _SESSIONS)
+        login_as(client, login_name, password, ORIGIN)
+    return client
 
 
 @pytest.fixture(scope="module")
@@ -60,20 +69,24 @@ def client(pool):
 
 @pytest.fixture(scope="module")
 def admin_key(world):
-    """The key of the web client with admin writes: the role admin, every label of the
-    seed, every field group. One value for the whole module."""
+    """The key of the web client with admin writes: the user of the world holds the
+    role admin (migration 0030), every label of the seed, every field group. One
+    value for the whole module."""
     value = "ps_gdpr_admin"
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
-            " VALUES ('gdpr-admin', %s, 'write', 'admin', 'person', %s, %s::text[]) RETURNING id",
-            (hash_key(value), world.ids["label:family"], sorted(FIELD_GROUPS)),
-        ).fetchone()
-        for lab in ("family", "daycare", "work", "leak-test"):
-            conn.execute(
-                "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-                (row["id"], world.ids[f"label:{lab}"]),
-            )
+        make_key(
+            conn,
+            "gdpr-admin",
+            world.ids["user:owner"],
+            access="write",
+            key_hash=hash_key(value),
+            kind="person",
+            default_label_id=world.ids["label:family"],
+            fields=sorted(FIELD_GROUPS),
+            labels=[
+                world.ids[f"label:{lab}"] for lab in ("family", "daycare", "work", "leak-test")
+            ],
+        )
         conn.commit()
     return value
 
@@ -498,25 +511,70 @@ def test_the_delete_holds_no_value_of_the_name_parts(world, admin_key):
         assert value not in text
 
 
+def test_the_operator_note_rows_hold_the_label_ids(world, admin_key):
+    """Step 1, A: the operator rows of `people delete --yes` and `people forget --yes`
+    hold the label IDs, not the names. An operator row has no user, and a label name
+    resolves inside the user of the row; the IDs never clash between two users. A
+    scoped row keeps the names, as before."""
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        scope = authenticate(conn, admin_key)
+        assert scope is not None
+        first = service.create_person(conn, scope, name="First Holder")["person"]["id"]
+        second = service.create_person(conn, scope, name="Second Holder")["person"]["id"]
+        note_one = service.add_note(
+            conn, scope, "A note of the first.", linked_ids=[first], audience="family"
+        )["note"]["id"]
+        note_two = service.add_note(
+            conn, scope, "A note of the second.", linked_ids=[second], audience="family"
+        )["note"]["id"]
+        # The operator row of a note delete: the label ID, not the name. The scoped
+        # row of a note delete: the name, as before.
+        service._note_delete_rows(conn, None, [note_one])
+        service._note_delete_rows(conn, scope, [note_two])
+        rows = conn.execute(
+            "SELECT key_id, user_id, old_values FROM audit_log WHERE tool = 'delete_note'"
+            " AND target_id = ANY(%s::uuid[])"
+            " ORDER BY id",
+            ([note_one, note_two],),
+        ).fetchall()
+    assert len(rows) == 2
+    operator, scoped = rows
+    assert operator["key_id"] is None and operator["user_id"] is None
+    assert operator["old_values"]["labels"] == [str(world.ids["label:family"])]
+    assert scoped["old_values"]["labels"] == ["family"]
+
+
+def test_the_label_ids_read_ids_and_names(world):
+    """`_label_ids` reads both: the IDs pass through, and the names resolve in the
+    store. A row without a user keeps the global lookup (step 1, A)."""
+    from kenweave import audit_values
+
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        got = audit_values._label_ids(conn, [str(world.ids["label:family"]), "daycare"])
+    assert got == [str(world.ids["label:family"]), str(world.ids["label:daycare"])]
+
+
 # --- export, through the web -------------------------------------------------------------
 
 
 def test_the_export_for_a_scoped_key(pool, monkeypatch, world):
     """The file holds only what the web key sees. The leak rule, the note rule and the
     field groups hold: each check is commented below."""
-    # A scoped web key: the role admin, the label family only, and the field groups
-    # relations and notes only. It sees jan, not dana (daycare) and not the project
-    # (work).
+    # A scoped web key: the user of the world holds the role admin (migration
+    # 0030), the label family only, and the field groups relations and notes only.
+    # It sees jan, not dana (daycare) and not the project (work).
     value = "ps_gdpr_scoped"
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
-            " VALUES ('gdpr-scoped', %s, 'write', 'admin', 'person', %s, %s::text[]) RETURNING id",
-            (hash_key(value), world.ids["label:family"], ["relations", "notes"]),
-        ).fetchone()
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-            (row["id"], world.ids["label:family"]),
+        make_key(
+            conn,
+            "gdpr-scoped",
+            world.ids["user:owner"],
+            access="write",
+            key_hash=hash_key(value),
+            kind="person",
+            default_label_id=world.ids["label:family"],
+            fields=["relations", "notes"],
+            labels=[world.ids["label:family"]],
         )
         conn.commit()
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")
@@ -566,14 +624,15 @@ def test_the_export_of_a_hidden_person_gives_not_found(pool, monkeypatch, world)
     # A key that does not see the person gets the same answer as for an unknown ID.
     value = "ps_gdpr_nosee"
     with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
-            " VALUES ('gdpr-nosee', %s, 'read', 'admin', 'person', NULL, %s::text[]) RETURNING id",
-            (hash_key(value), ["relations"]),
-        ).fetchone()
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)",
-            (row["id"], world.ids["label:daycare"]),
+        make_key(
+            conn,
+            "gdpr-nosee",
+            world.ids["user:owner"],
+            access="read",
+            key_hash=hash_key(value),
+            kind="person",
+            fields=["relations"],
+            labels=[world.ids["label:daycare"]],
         )
         conn.commit()
     monkeypatch.setenv("KENWEAVE_UI_ADMIN_WRITES", "1")

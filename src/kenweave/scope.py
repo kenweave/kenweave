@@ -21,12 +21,16 @@ class Scope:
     default_label_id: str | None
     label_ids: tuple[str, ...]
     fields: frozenset[str]
-    # The role of the key: `member` or `admin`. Only `admin` opens the admin pages.
+    # The role of the user of the key: `member` or `admin` (migration 0030). Only
+    # `admin` opens the admin pages. A key of the kind `agent` always gets the role
+    # `member`, whatever its user is: an agent key never opens an admin page.
     role: str = "member"
     # The kind of the key: `person` or `agent` (migration 0026). A key of the kind
     # person holds its own key; a key of the kind agent is a bot that acts for a
     # person. The requester check of part 3 reads it.
     kind: str = "agent"
+    # The user of the key (migration 0030). The scope of the operator has no user.
+    user_id: str | None = None
 
     def can_see(self, group: str) -> bool:
         return group in self.fields
@@ -46,20 +50,29 @@ def hash_key(key: str) -> str:
 
 
 def authenticate(conn: psycopg.Connection, key: str | None) -> Scope | None:
-    """Return the scope of an active key. Return None for a missing or unknown key."""
+    """Return the scope of an active key of an active user. Return None for a missing,
+    unknown or inactive key, and for a key of a user that the store refuses (0030)."""
     if not key:
         return None
     row = conn.execute(
-        "SELECT k.id, k.name, k.access, k.role, coalesce(k.kind, 'agent') AS kind,"
-        " k.default_label_id, k.fields,"
+        "SELECT k.id, k.name, k.access, coalesce(k.kind, 'agent') AS kind,"
+        " k.default_label_id, k.fields, k.user_id, u.role AS user_role,"
         "       coalesce(array_agg(kl.label_id) FILTER (WHERE kl.label_id IS NOT NULL), '{}')"
         "         AS labels"
-        " FROM keys k LEFT JOIN key_labels kl ON kl.key_id = k.id"
-        " WHERE k.key_hash = %s AND k.active GROUP BY k.id",
+        " FROM keys k JOIN users u ON u.id = k.user_id"
+        " LEFT JOIN key_labels kl ON kl.key_id = k.id"
+        # The web key never authenticates an MCP call (step 2): a session acts
+        # through it, and no client can send it. The rule lives here as the guard.
+        " WHERE k.key_hash = %s AND k.active AND u.active AND NOT k.is_web_key"
+        " GROUP BY k.id, u.role",
         (hash_key(key),),
     ).fetchone()
     if row is None:
         return None
+    kind = row["kind"]
+    # A key of the kind agent always gets the role member, whatever its user is
+    # (multi-user plan, part 1): an agent key never opens an admin page.
+    role = row["user_role"] if kind == "person" else "member"
     return Scope(
         key_id=str(row["id"]),
         name=row["name"],
@@ -67,8 +80,9 @@ def authenticate(conn: psycopg.Connection, key: str | None) -> Scope | None:
         default_label_id=str(row["default_label_id"]) if row["default_label_id"] else None,
         label_ids=tuple(str(x) for x in row["labels"]),
         fields=frozenset(row["fields"]),
-        role=row["role"],
-        kind=row["kind"],
+        role=role,
+        kind=kind,
+        user_id=str(row["user_id"]),
     )
 
 

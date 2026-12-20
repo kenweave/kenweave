@@ -1,4 +1,4 @@
-Add the people and the places of a vCard file to the store, and export the people to a vCard file. Do this when you have a vCard file, or when you must give the people to a vCard file.
+Add the people and the places of a vCard file to the store. Export one person or a selection of people to a vCard file. Do this when you have a vCard file, or when you must give people to a different app.
 
 ## Import a vCard file
 
@@ -10,7 +10,7 @@ Add the people and the places of a vCard file to the store, and export the peopl
 6. Select Skip for a card that you do not want. Check the labels of the cards.
 7. Select Write the chosen cards. The store adds the people and the places.
 
-## Export the people
+## Export selected people
 
 1. Go to the page People.
 2. Select Export people to vCard. The page Export people to vCard opens.

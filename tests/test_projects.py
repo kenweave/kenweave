@@ -16,6 +16,8 @@ from kenweave import service
 from kenweave.errors import StoreError
 from kenweave.scope import Scope
 
+from .conftest import make_key
+
 HARBOR = "Harbor Bridge"
 
 
@@ -183,6 +185,13 @@ def test_the_leak_key_sees_no_project(conn, scope_of, ids, custom_scope):
     x = conn.execute(
         "INSERT INTO entities (type, display_name) VALUES ('label', 'plan-note') RETURNING id"
     ).fetchone()["id"]
+    # The label is a private label of the user of the network bot, as the store makes
+    # it, so the guard on key_labels (migration 0032) accepts the link below and in
+    # the make_key call further down.
+    conn.execute(
+        "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+        (x, network_bot.user_id),
+    )
     conn.execute(
         "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (network_bot.key_id, x)
     )
@@ -196,12 +205,13 @@ def test_the_leak_key_sees_no_project(conn, scope_of, ids, custom_scope):
     )["note"]["id"]
     # A read key that holds only the label of the note: the project is not visible,
     # so the note is hidden by the note rule.
-    key = conn.execute(
-        "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-        " VALUES ('note key', %s, 'read', NULL, ARRAY['relations', 'notes']) RETURNING id",
-        (uuid.uuid4().hex,),
-    ).fetchone()["id"]
-    conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key, x))
+    key = make_key(
+        conn,
+        "note key",
+        key_hash=uuid.uuid4().hex,
+        fields=["relations", "notes"],
+        labels=[x],
+    )
     scope = Scope(
         key_id=str(key),
         name="note key",

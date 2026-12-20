@@ -193,12 +193,18 @@ def test_phase_two_makes_the_keys_and_files(tmp_path, capsys, empty_db):
     assert keys_path.exists()
     assert stat.S_IMODE(keys_path.stat().st_mode) == 0o600
     made = _keys_from_file(keys_path)
-    assert set(made) == {"owner", "family-bot"}
+    # Step 2: no web app key in the file. The first user holds a hidden web key.
+    assert set(made) == {"family-bot"}
     with psycopg.connect(empty_db, row_factory=dict_row) as conn:
-        owner_scope = authenticate(conn, made["owner"])
-        assert owner_scope is not None
-        assert owner_scope.role == "admin" and owner_scope.kind == "person"
-        assert owner_scope.can_write
+        user = conn.execute("SELECT id, role FROM users WHERE login_name = 'owner'").fetchone()
+        assert user is not None and user["role"] == "admin"
+        web = conn.execute(
+            "SELECT kind, access FROM keys WHERE user_id = %s AND is_web_key",
+            (user["id"],),
+        ).fetchone()
+        assert web is not None and web["kind"] == "person" and web["access"] == "write"
+        assert _labels_of(conn, "web") == {"family"}
+        assert _default_label_of(conn, "web") == "family"
         bot_scope = authenticate(conn, made["family-bot"])
         assert bot_scope is not None
         assert bot_scope.role == "member" and bot_scope.kind == "agent"
@@ -208,50 +214,53 @@ def test_phase_two_makes_the_keys_and_files(tmp_path, capsys, empty_db):
             "SELECT id FROM entities WHERE type = 'label' AND display_name = 'family'"
         ).fetchone()
         assert label is not None
-        assert str(label["id"]) in owner_scope.label_ids
         assert str(label["id"]) in bot_scope.label_ids
-    # The web app gets the owner key in the secret file, and the key values stay out
+    # The secret file holds no web app key any more, and the key values stay out
     # of the log.
     secrets = init_cmd.read_env(tmp_path / ".env.secrets")
-    assert secrets["KENWEAVE_UI_KEY"] == made["owner"]
+    assert "KENWEAVE_UI_KEY" not in secrets
     out = capsys.readouterr()
     for value in made.values():
         assert value not in out.out
         assert value not in out.err
     assert str(keys_path) in out.out
+    # The one-time link prints one time (part 3): the link is the secret of the
+    # first password, and the store sends no mail.
+    assert "One-time link" in out.out and "/link/" in out.out
 
 
 def test_phase_two_bots_network_makes_the_network_key(tmp_path, empty_db):
     # --bots network: the label work, the key network-bot with the default label
-    # work, and the web app key with the label work and the default label work.
+    # work, and the web key of the first user with the label work and the default
+    # label work.
     _write_env(tmp_path, empty_db)
     rc = init_cmd.execute(
         _args("--phase", "2", "--dir", str(tmp_path), "--yes", "--bots", "network")
     )
     assert rc == 0
     made = _keys_from_file(tmp_path / "keys.txt")
-    assert set(made) == {"owner", "network-bot"}
+    assert set(made) == {"network-bot"}
     with psycopg.connect(empty_db, row_factory=dict_row) as conn:
         assert _labels_of(conn, "network-bot") == {"work"}
         assert _default_label_of(conn, "network-bot") == "work"
-        assert _labels_of(conn, "owner") == {"work"}
-        assert _default_label_of(conn, "owner") == "work"
+        assert _labels_of(conn, "web") == {"work"}
+        assert _default_label_of(conn, "web") == "work"
         assert authenticate(conn, made["network-bot"]) is not None
-        assert authenticate(conn, made["owner"]) is not None
 
 
 def test_phase_two_bots_both_is_the_default(tmp_path, empty_db):
-    # Without --bots the default is both. The web app key gets every label that init
-    # made, and its default label is family. Each bot key holds its label only.
+    # Without --bots the default is both. The web key of the first user gets every
+    # label that init made, and its default label is family. Each bot key holds its
+    # label only.
     _write_env(tmp_path, empty_db)
     rc = init_cmd.execute(_args("--phase", "2", "--dir", str(tmp_path), "--yes"))
     assert rc == 0
     made = _keys_from_file(tmp_path / "keys.txt")
     # One line per key that init made.
-    assert set(made) == {"owner", "family-bot", "network-bot"}
+    assert set(made) == {"family-bot", "network-bot"}
     with psycopg.connect(empty_db, row_factory=dict_row) as conn:
-        assert _labels_of(conn, "owner") == {"family", "work"}
-        assert _default_label_of(conn, "owner") == "family"
+        assert _labels_of(conn, "web") == {"family", "work"}
+        assert _default_label_of(conn, "web") == "family"
         assert _labels_of(conn, "family-bot") == {"family"}
         assert _default_label_of(conn, "family-bot") == "family"
         assert _labels_of(conn, "network-bot") == {"work"}
@@ -264,7 +273,7 @@ def test_phase_two_bots_the_value_both(tmp_path, empty_db):
     rc = init_cmd.execute(_args("--phase", "2", "--dir", str(tmp_path), "--yes", "--bots", "both"))
     assert rc == 0
     made = _keys_from_file(tmp_path / "keys.txt")
-    assert set(made) == {"owner", "family-bot", "network-bot"}
+    assert set(made) == {"family-bot", "network-bot"}
 
 
 def test_phase_two_bots_a_wrong_value_stops_with_one_line(tmp_path, capsys, empty_db):
@@ -304,7 +313,7 @@ def test_force_keeps_all_data(tmp_path, empty_db):
     rc = init_cmd.execute(_args("--phase", "2", "--dir", str(tmp_path), "--yes", "--force"))
     assert rc == 0
     made = _keys_from_file(tmp_path / "keys.txt")
-    assert set(made) == {"owner", "family-bot", "network-bot"}
+    assert set(made) == {"family-bot", "network-bot"}
     with psycopg.connect(empty_db, row_factory=dict_row) as conn:
         name = conn.execute("SELECT display_name FROM entities WHERE type = 'person'").fetchone()[
             "display_name"
@@ -319,7 +328,6 @@ def test_force_keeps_all_data(tmp_path, empty_db):
         assert conn.execute("SELECT count(*) FROM keys").fetchone()["count"] == keys_before
         assert conn.execute("SELECT count(*) FROM entities").fetchone()["count"] == 3
         # The keys of the first run still work. The store kept the hashes.
-        assert authenticate(conn, made["owner"]) is not None
         assert authenticate(conn, made["family-bot"]) is not None
         assert authenticate(conn, made["network-bot"]) is not None
 
@@ -331,9 +339,10 @@ def test_phase_two_without_env_uses_the_environment(tmp_path, monkeypatch, empty
     rc = init_cmd.execute(_args("--phase", "2", "--dir", str(tmp_path)))
     assert rc == 0
     made = _keys_from_file(tmp_path / "keys.txt")
-    assert set(made) == {"owner", "family-bot", "network-bot"}
-    secrets = init_cmd.read_env(tmp_path / ".env.secrets")
-    assert secrets["KENWEAVE_UI_KEY"] == made["owner"]
+    assert set(made) == {"family-bot", "network-bot"}
+    # Phase 2 writes no secrets any more: the web app key is gone (step 2). The
+    # one-time link prints one time, and the store sends no mail.
+    assert not (tmp_path / ".env.secrets").exists()
 
 
 def test_phase_two_without_the_user_refuses(tmp_path, capsys, monkeypatch):

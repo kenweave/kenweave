@@ -1,4 +1,4 @@
-Read what the keys changed in the store, by day, by key and by kind. Do this when you want to see what the bots changed. The Settings menu holds the item Audit log.
+See which user or bot changed what in the store, by day. Each change comes from a key. A key belongs to a user: the key of the web app or the key of a bot. Do this when you want to see what the bots changed. The Settings menu holds the item Audit log.
 
 ## Read the summary
 

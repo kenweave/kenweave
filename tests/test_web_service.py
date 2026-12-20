@@ -397,7 +397,7 @@ def test_update_place(conn, scope_of, ids, custom_scope):
     assert out["place"]["id"] == ids["h_linden"] and out["created"] is False
 
 
-def test_merge_preview(conn, scope_of, custom_scope):
+def test_merge_preview(conn, scope_of, ids, custom_scope):
     family_bot = scope_of("family-bot")
     # The preview shows the same conflicts as the merge, and it writes nothing.
     a = person(conn, family_bot, name="Sam One", gender="male", birthday=D(1980, 1, 1))
@@ -416,6 +416,13 @@ def test_merge_preview(conn, scope_of, custom_scope):
         ["a", "b"],
         fields=("gender", "birthday", "channels", "relations", "notes"),
         write=False,
+    )
+    # Plan line 117: a merge where the merged record has a label the key does not
+    # hold is refused, and the preview gives the same answer. The family label of
+    # the creation goes from the merged record, so the preview goes through.
+    conn.execute(
+        "DELETE FROM entity_labels WHERE entity_id = %s AND label_id = %s",
+        (b, ids["label:family"]),
     )
     preview = merge_preview(conn, read, a, b)
     assert len(preview) == 1 and preview[0]["field"] == "birthday"

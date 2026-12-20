@@ -33,7 +33,7 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.2.0"
+RELEASE_TAG="v0.3.0-rc1"
 
 # The standard input of the two `docker compose run` calls. docker compose run keeps
 # stdin open, also with -T. When a script runs install.sh (for example a here
@@ -448,11 +448,12 @@ echo
 echo "The install is done. The next steps:"
 echo
 echo "1. The web app: http://127.0.0.1:8090"
+echo "   The first visit shows the login page. The one-time link above sets the"
+echo "   password of the first user; log in with it."
 echo "   On a server, reach it from the laptop with an SSH tunnel:"
 echo "   ssh -L 8090:127.0.0.1:8090 <server>"
 echo
-echo "2. The keys: $DIR/keys.txt (the mode 600). The key of the web app is already"
-echo "   in $DIR/.env.secrets, as KENWEAVE_UI_KEY. Give the key of the bot to the client"
+echo "2. The keys: $DIR/keys.txt (the mode 600). Give the key of the bot to the client"
 echo "   of the bot, as the header X-Kenweave-Key."
 echo
 echo "3. The MCP config for the first client. Put the key of the bot in <KEY>:"

@@ -94,25 +94,38 @@ def _entity_visible(conn, scope: Scope | None, entity_id: str) -> bool:
     return row is not None
 
 
-def _label_ids(conn, raw: list) -> list[str]:
-    """Resolve the entries of a row to label ids. The rows store names or ids."""
+def _label_ids(conn, raw: list, user_id: str | None = None) -> list[str]:
+    """Resolve the entries of a row to label ids. The rows store names or ids.
+
+    A name resolves among the labels of the user of the row when the row has a user
+    (migration 0030: two users can each have a private `work` label). A row without a
+    user keeps the global lookup: the old operator rows of a delete or a forget hold
+    names and no user.
+    """
     ids = [str(x) for x in raw if _is_uuid(str(x))]
     names = [str(x) for x in raw if not _is_uuid(str(x))]
     if names:
-        rows = conn.execute(
-            "SELECT id FROM entities WHERE type = 'label' AND display_name = ANY(%s)",
-            (names,),
-        ).fetchall()
+        if user_id is not None:
+            rows = conn.execute(
+                "SELECT e.id FROM entities e JOIN label_access la ON la.label_id = e.id"
+                " WHERE e.type = 'label' AND la.owner_id = %s AND e.display_name = ANY(%s)",
+                (user_id, names),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id FROM entities WHERE type = 'label' AND display_name = ANY(%s)",
+                (names,),
+            ).fetchall()
         ids.extend(str(r["id"]) for r in rows)
     return ids
 
 
-def _resolve_labels(conn, scope: Scope | None, raw: list) -> list[str]:
+def _resolve_labels(conn, scope: Scope | None, raw: list, user_id: str | None = None) -> list[str]:
     """The labels of a row, resolved to names, with the labels the viewer holds only.
 
     A name that resolves to no label is left out: the store does not guess.
     """
-    ids = _label_ids(conn, raw)
+    ids = _label_ids(conn, raw, user_id)
     if scope is not None:
         held = set(scope.label_ids)
         ids = [i for i in ids if i in held]
@@ -124,7 +137,9 @@ def _resolve_labels(conn, scope: Scope | None, raw: list) -> list[str]:
     return [r["display_name"] for r in rows]
 
 
-def _gone_visible(conn, scope: Scope | None, old_values: dict | None) -> bool:
+def _gone_visible(
+    conn, scope: Scope | None, old_values: dict | None, user_id: str | None = None
+) -> bool:
     """The leak rule for a record that is gone: the viewer holds one of its labels.
 
     The labels come from the `old_values` of the row, as the delete of a place, the
@@ -140,7 +155,7 @@ def _gone_visible(conn, scope: Scope | None, old_values: dict | None) -> bool:
     if not raw:
         return False
     held = set(scope.label_ids)
-    return any(i in held for i in _label_ids(conn, raw))
+    return any(i in held for i in _label_ids(conn, raw, user_id))
 
 
 def _relation_visible(
@@ -161,10 +176,16 @@ def _entity_exists(conn, entity_id: str) -> bool:
 
 
 def _row_visible(conn, scope: Scope | None, row) -> bool:
-    """The leak rule for a row: a row about a record the key cannot see does not show."""
+    """The leak rule for a row: a row about a record the key cannot see does not show.
+
+    The label names of the row resolve among the labels of the user of the row
+    (migration 0030). The row query selects `user_id`; a row without it, or a row of
+    the operator, keeps the global lookup.
+    """
     if scope is None:
         # The operator of the CLI sees every row, gone records included.
         return True
+    user_id = row.get("user_id") if isinstance(row, dict) else None
     if row["target_type"] == "relation":
         # The row holds the ends. For a row that is gone, the ends live on.
         source = row["new_values"] if row["action"] in ("create", "update") else row["old_values"]
@@ -174,16 +195,17 @@ def _row_visible(conn, scope: Scope | None, row) -> bool:
     if _entity_exists(conn, row["target_id"]):
         return _entity_visible(conn, scope, row["target_id"])
     # The record is gone. The row shows with the labels it holds, or not at all.
-    return row["action"] == "delete" and _gone_visible(conn, scope, row["old_values"])
+    return row["action"] == "delete" and _gone_visible(conn, scope, row["old_values"], user_id)
 
 
-def _filter_values(conn, scope: Scope | None, values) -> dict | None:
+def _filter_values(conn, scope: Scope | None, values, user_id: str | None = None) -> dict | None:
     """The values of a row for the detail, with the field groups of the viewer.
 
     Every value key maps to a field group, or to no group (the words and the counts).
     The objects `properties` and `person` (the merge snapshot) filter their keys with
     the same map. A value key that is not in the map stays out for a scoped viewer,
     whatever its type: fail closed, so a new field stays hidden until someone maps it.
+    The label names resolve among the labels of the user of the row (migration 0030).
     The operator sees everything.
     """
     if scope is None or not isinstance(values, dict):
@@ -192,7 +214,7 @@ def _filter_values(conn, scope: Scope | None, values) -> dict | None:
     for key, value in values.items():
         if isinstance(value, dict):
             if key in ("properties", "person"):
-                out[key] = _filter_values(conn, scope, value)
+                out[key] = _filter_values(conn, scope, value, user_id)
             elif key == "address" and _has_group(scope, "address"):
                 # The sub-fields of an address all belong to the address group.
                 out[key] = value
@@ -202,7 +224,7 @@ def _filter_values(conn, scope: Scope | None, values) -> dict | None:
             out[key] = value
         # A key that is not in the map stays out, whatever its type: fail closed.
     if isinstance(out.get("labels"), list):
-        out["labels"] = _resolve_labels(conn, scope, out["labels"])
+        out["labels"] = _resolve_labels(conn, scope, out["labels"], user_id)
     return out
 
 

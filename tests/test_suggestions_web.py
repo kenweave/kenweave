@@ -17,7 +17,7 @@ from kenweave.scope import authenticate
 from kenweave.seed import DEV_KEYS
 from kenweave.web.app import build_ui_app
 
-from .conftest import World, _fresh_database
+from .conftest import World, _fresh_database, login_as, web_user
 
 HOST = "127.0.0.1:8092"
 ORIGIN = f"http://{HOST}"
@@ -39,9 +39,18 @@ def pool(world):
     pool.close()
 
 
+_SESSIONS: dict[str, tuple[str, str]] = {}
+
+
 def make_client(pool, key: str | None = DEV_KEYS["ui"], **kw) -> TestClient:
-    app = build_ui_app(pool, key, hosts=(HOST, "localhost:8092"), **kw)
-    return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    # Step 2: the web app acts through sessions. The client logs in as a user
+    # whose web key copies the scope of the given key.
+    app = build_ui_app(pool, hosts=(HOST, "localhost:8092"), **kw)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    if key is not None:
+        login_name, password = web_user(pool, key, _SESSIONS)
+        login_as(client, login_name, password, ORIGIN)
+    return client
 
 
 @pytest.fixture(scope="module")

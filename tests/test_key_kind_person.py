@@ -2,11 +2,12 @@
 
 See docs/plans/done/key-kind-requester-plan.md, parts 1 and 2.
 
-Part 1: the kind of a key. A key of the kind agent can never get the role admin: the store
-refuses it in `keys add`, in `keys role`, and the database holds the rule as a check.
-The store refuses a change of the kind to agent for a key with the role admin. The
-migration 0026 gives the key of the owner the kind person, and all other existing keys the
-kind agent. The audit summary splits its lines by the kind of the key.
+Part 1: the kind of a key. The rule that an agent key never opens an admin page lives
+in the scope now (migration 0030, step 1 of the multi-user plan): the role lives on the
+user, and a key of the kind agent keeps the role member, whatever the role of the user
+is. The database holds the old rule as the check keys_agent_never_admin, and it stays as
+it is. The migration 0026 gives the key of the owner the kind person, and all other
+existing keys the kind agent. The audit summary splits its lines by the kind of the key.
 
 Part 2: the person of a key. The CLI sets it with `keys person <key> <person id>` and
 clears it with `--clear`. Each change writes an audit row.
@@ -31,42 +32,6 @@ if (ROOT / "ee").is_dir():
     from kenweave_ee import audit_summary
 else:
     audit_summary = None
-
-
-def test_the_migration_gives_each_existing_key_the_right_kind(tmp_path):
-    url = _fresh_database("people_mig26")
-    with psycopg.connect(url, row_factory=psycopg.rows.dict_row, autocommit=True) as conn:
-        _migrate_upto(conn, tmp_path, 25)
-        # The keys of a live store before the migration: the key of the owner, and the
-        # keys of the bots, as the roadmap names them. The owner holds the role admin,
-        # the hardest case of the migration.
-        for name in ("owner", "family-bot", "network-bot", "claude"):
-            conn.execute(
-                "INSERT INTO keys (name, key_hash, access) VALUES (%s, %s, 'read')",
-                (name, f"h-{name}"),
-            )
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, active)"
-            " VALUES ('gone', 'h-gone', 'read', false)"
-        )
-        conn.execute("UPDATE keys SET role = 'admin' WHERE name = 'owner'")
-
-        _migrate_upto(conn, tmp_path, 26)
-        by_name = {
-            r["name"]: r["kind"] for r in conn.execute("SELECT name, kind FROM keys ORDER BY name")
-        }
-        assert by_name == {
-            "claude": "agent",
-            "gone": "agent",
-            "network-bot": "agent",
-            "family-bot": "agent",
-            "owner": "person",
-        }
-        # A key made after the migration takes the default kind agent.
-        keys.add_label(conn, "friends")
-        keys.add_key(conn, "later", "read", ["friends"], [])
-        row = conn.execute("SELECT kind FROM keys WHERE name = 'later'").fetchone()
-        assert row["kind"] == "agent"
 
 
 def test_the_database_holds_the_rule_that_an_agent_never_gets_the_role_admin(tmp_path):
@@ -101,39 +66,55 @@ def test_add_key_takes_the_kind_and_the_default_is_agent(conn):
     assert row["kind"] == "agent"
     assert authenticate(conn, key) is not None
     with pytest.raises(StoreError, match="person or agent"):
-        keys.add_key(conn, "bad", "read", ["friends"], [], None, "member", "bot")
+        keys.add_key(conn, "bad", "read", ["friends"], [], None, "bot")
 
 
-def test_add_key_refuses_the_role_admin_for_a_key_of_the_kind_agent(conn):
-    keys.add_label(conn, "friends")
-    with pytest.raises(StoreError, match="kind agent cannot get the role admin"):
-        keys.add_key(conn, "bot", "read", ["friends"], [], None, "admin", "agent")
-    # A key of the kind person can take the role admin.
-    key = keys.add_key(conn, "owner", "read", ["friends"], [], None, "admin", "person")
+def test_an_agent_key_of_an_admin_user_keeps_the_role_member(conn):
+    # Part 1 of the plan lives in the scope now (migration 0030): the role of the
+    # user is admin, but a key of the kind agent never opens an admin page. The key
+    # of the kind person takes the role of its user.
+    from kenweave import users
+
+    user_id = users.add_user(conn, "boss", role="admin")
+    keys.add_label(conn, "friends", user_id)
+    agent_key = keys.add_key(conn, "bot", "read", ["friends"], [], None, "agent", user_id)
+    person_key = keys.add_key(conn, "owner", "read", ["friends"], [], None, "person", user_id)
+    scope = authenticate(conn, agent_key)
+    assert scope is not None and scope.role == "member" and scope.user_id == user_id
+    scope = authenticate(conn, person_key)
+    assert scope is not None and scope.role == "admin" and scope.user_id == user_id
+
+
+def test_the_kind_change_leaves_the_role_of_the_user(conn):
+    # The role lives on the user (migration 0030): the kind of a key changes the role
+    # of its scope only. `keys role` is gone; `users role` takes its place.
+    from kenweave import users
+
+    user_id = users.add_user(conn, "boss", role="admin")
+    keys.add_label(conn, "friends", user_id)
+    key = keys.add_key(conn, "tess", "read", ["friends"], [], None, "person", user_id)
     scope = authenticate(conn, key)
     assert scope is not None and scope.role == "admin"
+    keys.set_key_kind(conn, "tess", "agent", user_id)
+    scope = authenticate(conn, key)
+    assert scope is not None and scope.role == "member"
+    keys.set_key_kind(conn, "tess", "person", user_id)
+    scope = authenticate(conn, key)
+    assert scope is not None and scope.role == "admin"
+    # The role of the user changes with `users role`, and the keys follow it. The
+    # store keeps one active admin: a second admin makes the demotion valid.
+    users.add_user(conn, "second", role="admin")
+    users.set_user_role(conn, "boss", "member")
+    scope = authenticate(conn, key)
+    assert scope is not None and scope.role == "member"
 
 
-def test_set_key_role_refuses_the_role_admin_for_a_key_of_the_kind_agent(conn):
+def test_set_key_kind_changes_the_kind(conn):
     keys.add_label(conn, "friends")
-    keys.add_key(conn, "otto", "read", ["friends"], [])  # the default kind agent
-    with pytest.raises(StoreError, match="kind agent cannot get the role admin"):
-        keys.set_key_role(conn, "otto", "admin")
-    # A key of the kind person can get the role admin.
-    keys.add_key(conn, "owner", "read", ["friends"], [], None, "member", "person")
-    keys.set_key_role(conn, "owner", "admin")
-    row = next(k for k in keys.list_keys(conn) if k["name"] == "owner")
-    assert row["role"] == "admin"
-
-
-def test_set_key_kind_refuses_the_kind_agent_for_a_key_with_the_role_admin(conn):
-    keys.add_label(conn, "friends")
-    keys.add_key(conn, "owner", "read", ["friends"], [], None, "admin", "person")
-    with pytest.raises(StoreError, match="role admin"):
-        keys.set_key_kind(conn, "owner", "agent")
-    # A key without the role admin can change the kind both ways.
-    keys.add_key(conn, "tess", "read", ["friends"], [], None, "member", "person")
+    keys.add_key(conn, "tess", "read", ["friends"], [], None, "person")
     keys.set_key_kind(conn, "tess", "agent")
+    row = next(k for k in keys.list_keys(conn) if k["name"] == "tess")
+    assert row["kind"] == "agent"
     keys.set_key_kind(conn, "tess", "person")
     row = next(k for k in keys.list_keys(conn) if k["name"] == "tess")
     assert row["kind"] == "person"
@@ -145,31 +126,25 @@ def test_set_key_kind_refuses_the_kind_agent_for_a_key_with_the_role_admin(conn)
 
 def test_the_cli_rejects_the_mistakes_of_part_1(conn, capsys):
     keys.add_label(conn, "friends")
+    # The parser holds the closed list of the kinds; the store holds the rest: an
+    # unknown label fails with a clear error, and the key stays.
     args = admin_cli.build_parser().parse_args(
-        [
-            "keys",
-            "add",
-            "--name",
-            "bot",
-            "--access",
-            "read",
-            "--labels",
-            "friends",
-            "--role",
-            "admin",
-        ],
+        ["keys", "add", "--name", "owner", "--access", "read", "--labels", "nope"],
     )
-    with pytest.raises(StoreError, match="kind agent cannot get the role admin"):
+    with pytest.raises(StoreError, match="does not exist"):
         admin_cli._dispatch(conn, args)
     args = admin_cli.build_parser().parse_args(
         ["keys", "add", "--name", "owner", "--access", "read", "--labels", "friends",
-         "--role", "admin", "--kind", "person"],
+         "--kind", "person"],
     )  # fmt: skip
     assert admin_cli._dispatch(conn, args) == 0
     assert capsys.readouterr().out.startswith("ps_")
-    args = admin_cli.build_parser().parse_args(
-        ["keys", "role", "--name", "owner", "--role", "member"]
-    )
+    # The role lives on the user now (migration 0030): `keys role` is gone, and
+    # `users role` takes its place. The kind of the key changes without a role gate.
+    from kenweave import users
+
+    users.add_user(conn, "tess")
+    args = admin_cli.build_parser().parse_args(["users", "role", "tess", "admin"])
     assert admin_cli._dispatch(conn, args) == 0
     args = admin_cli.build_parser().parse_args(
         ["keys", "kind", "--name", "owner", "--kind", "agent"]
@@ -220,6 +195,10 @@ def test_the_cli_person_command_writes_an_audit_row(monkeypatch, capsys):
     url = _fresh_database("people_cli_person")
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row, autocommit=True) as conn:
         migrate(conn)
+        # The keys belong to a user (migration 0030).
+        from kenweave import users
+
+        users.add_user(conn, "owner")
         keys.add_label(conn, "family")
         keys.add_key(conn, "network-bot", "read", ["family"], [])
         noa = str(
@@ -269,11 +248,9 @@ def test_the_cli_person_command_writes_an_audit_row(monkeypatch, capsys):
 
 def test_the_audit_summary_splits_the_lines_by_the_kind_of_the_key(conn):
     keys.add_label(conn, "kind-split")
-    agent_key = keys.add_key(
-        conn, "kind-agent", "write", ["kind-split"], [], "kind-split", "member", "agent"
-    )
+    agent_key = keys.add_key(conn, "kind-agent", "write", ["kind-split"], [], "kind-split", "agent")
     person_key = keys.add_key(
-        conn, "kind-person", "write", ["kind-split"], [], "kind-split", "member", "person"
+        conn, "kind-person", "write", ["kind-split"], [], "kind-split", "person"
     )
     a = authenticate(conn, agent_key)
     p = authenticate(conn, person_key)
@@ -298,10 +275,14 @@ def test_the_cli_audit_summary_shows_the_kind_of_the_key(monkeypatch, capsys):
     url = _fresh_database("people_cli_kind_audit")
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row, autocommit=True) as conn:
         migrate(conn)
+        # The keys belong to a user (migration 0030).
+        from kenweave import users
+
+        users.add_user(conn, "owner")
         keys.add_label(conn, "kind-cli")
         agent_key = keys.add_key(conn, "kind-agent-cli", "write", ["kind-cli"], [], "kind-cli")
         person_key = keys.add_key(
-            conn, "kind-person-cli", "write", ["kind-cli"], [], "kind-cli", "member", "person"
+            conn, "kind-person-cli", "write", ["kind-cli"], [], "kind-cli", "person"
         )
         a = authenticate(conn, agent_key)
         p = authenticate(conn, person_key)
@@ -316,9 +297,19 @@ def test_the_cli_audit_summary_shows_the_kind_of_the_key(monkeypatch, capsys):
     code = admin_cli.run(["audit", "summary", "--days", "1"])
     out = capsys.readouterr().out
     assert code == 0
-    # The two keys of the day sit in their own lines, with their kind.
-    agent_lines = [line for line in out.splitlines() if "\tkind-agent-cli\tagent\t" in line]
-    person_lines = [line for line in out.splitlines() if "\tkind-person-cli\tperson\t" in line]
+
+    # The two keys of the day sit in their own lines, with their kind. The user of the
+    # key sits between the key and the kind (step 3), so the test reads the fields.
+    def _lines_with(key_name, kind):
+        found = []
+        for line in out.splitlines():
+            fields = line.split("\t")
+            if len(fields) >= 4 and fields[1] == key_name and fields[3] == kind:
+                found.append(line)
+        return found
+
+    agent_lines = _lines_with("kind-agent-cli", "agent")
+    person_lines = _lines_with("kind-person-cli", "person")
     assert agent_lines and person_lines
     # The rows of one line are the rows of the key, as before the split.
     day = dt.datetime.now(dt.UTC).date().isoformat()

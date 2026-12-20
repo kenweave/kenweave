@@ -90,15 +90,18 @@ def _form(requester: str) -> tuple[str, str]:
     return kind, value
 
 
-def _matched_person(conn: psycopg.Connection, kind: str, value: str) -> str | None:
+def _matched_person(conn: psycopg.Connection, scope: Scope, kind: str, value: str) -> str | None:
     """The person the requester asks for, or None.
 
     `telegram:<id>` matches through a channel of the kind telegram, over all records:
     it answers "who asked", not "what does the key sees" (part 3 of the plan). An ID
     that more than one person holds matches no one, so the store never guesses which
     of them asked. `bot:<name>` matches the person of a key with that name: the
-    person for whom the bot acts by default (part 2 of the plan). `schedule:<job id>`
-    matches no person: the store holds no job.
+    person for whom the bot acts by default (part 2 of the plan). The name resolves
+    among the keys of the user of the calling key (migration 0030): a key name is
+    unique for each user only. A name that no key of the user holds, and a name that
+    more than one key of the user holds, match no one, as the telegram case does.
+    `schedule:<job id>` matches no person: the store holds no job.
     """
     if kind == "telegram":
         rows = conn.execute(
@@ -111,8 +114,14 @@ def _matched_person(conn: psycopg.Connection, kind: str, value: str) -> str | No
             return None
         return str(rows[0]["entity_id"])
     if kind == "bot":
-        row = conn.execute("SELECT person_id FROM keys WHERE name = %s", (value,)).fetchone()
-        return str(row["person_id"]) if row is not None and row["person_id"] is not None else None
+        rows = conn.execute(
+            "SELECT person_id FROM keys WHERE name = %s AND user_id = %s",
+            (value, scope.user_id),
+        ).fetchall()
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        return str(row["person_id"]) if row["person_id"] is not None else None
     return None
 
 
@@ -224,7 +233,7 @@ def check(
     if requester is None:
         raise invalid("The 'requester_proof' needs the 'requester'.")
     kind, value = _form(requester)
-    person_id = _matched_person(conn, kind, value)
+    person_id = _matched_person(conn, scope, kind, value)
     on_behalf_of = {"requester": requester, "person_id": person_id}
     public_key = _public_key(conn, scope)
     text = proof_error or PROOF_ERROR

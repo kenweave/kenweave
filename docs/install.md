@@ -86,7 +86,7 @@ Download `install.sh` from the release of the tag in the [kenweave repo](https:/
 
 ```
 cd ~
-KENWEAVE_TAG=v0.2.0
+KENWEAVE_TAG=v0.3.0-rc1
 curl -fsSL -o install.sh "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/install.sh"
 ```
 
@@ -110,7 +110,7 @@ Open `~/install.sh` and read it. The script checks Docker, an existing install o
 bash ~/install.sh --yes
 ```
 
-Without `--yes`, the script asks for the name of the web app key and for the bots. With `--yes`, it takes the defaults: the key `owner` and both bots. For your own choices, give the options:
+Without `--yes`, the script asks for the login name of the first user and for the bots. With `--yes`, it takes the defaults: the user `owner` and both bots. For your own choices, give the options:
 
 ```
 bash ~/install.sh --owner-name <name> --bots family,network
@@ -149,10 +149,10 @@ When the check fails: the store waits for Postgres. Wait one minute, and run the
 ## 6. The web app answers
 
 ```
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8090/
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8090/login
 ```
 
-Expected: `200`
+Expected: `200` (the login page). A visitor without a session goes to the login page with a `303` on every other page.
 
 When the check fails: look at the logs of the web app: `docker compose -p kenweave -f ~/kenweave/docker-compose.yaml logs ui`
 
@@ -183,7 +183,6 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T --user 
 Expected: at the end of the output, one line per key of `keys.txt`, each with the text "the store answered", and after them the line "All the keys of keys.txt work with the store.". Before them, lines of Compose and an INFO line of the license can show. For example:
 
 ```
-The store answered the tool call with the key 'owner'.
 The store answered the tool call with the key 'family-bot'.
 The store answered the tool call with the key 'network-bot'.
 All the keys of keys.txt work with the store.
@@ -197,21 +196,21 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store k
 
 Expected: one line per key, with the name, the role, and the labels of the key. The list shows no key value.
 
-The place form, the household form and the project form offer the labels that the web key holds, and a new entity without a checked box gets the default label of the web key. So the web key must hold each label that the forms should offer. Check the web key in the list: its labels column must name each of them. A label that the web key does not hold gives an error in the form, and the entity keeps its labels.
+The place form, the household form and the project form offer the labels that the web key of the session holds, and a new entity without a checked box gets its default label. Each label that a user makes goes to the web key of that user in the same transaction (step 2). So the web key holds each label that the user can use. The page "My keys" does not show the web key. Open "My labels" to see the labels that the user can use. A label that the web key does not hold gives an error in the form, and the entity keeps its labels.
 
 When the check fails: a line with "the store refused the key" names a key that the store does not accept. A key that you disabled shows as refused, and that is correct. Then the check ends with the line "The check needs a key that the store accepts" and a non-zero exit code. Compare the refused names with `keys list`: each refused key must be disabled there, and each active key of keys.txt must show "the store answered". When the list shows a refused key as active, look at the logs of the store. A line with "the store did not answer" means that the store does not run. Do step 5, and run the check again.
 
 ## 9. Reach the web app (on a server)
 
-The web app has no login, and it listens on the loopback address only. From the laptop, open a tunnel to the server:
+The web app has a login (step 2), and it listens on the loopback address only. From the laptop, open a tunnel to the server:
 
 ```
 ssh -L 8090:127.0.0.1:8090 <server>
 ```
 
-Expected: `http://127.0.0.1:8090` shows the list of the people. The web app uses the key from `.env.secrets`; `init` put it there, as `KENWEAVE_UI_KEY`.
+Expected: `http://127.0.0.1:8090` shows the login page. The first user sets the password with the one-time link that the install printed in its output. The link works one time and ends after 24 hours. The store sends no mail. To make a new link, run `kenweave users link <login>` in the store container. Log in with the login name of the first user and the password of the link.
 
-Check that the page shows the right install: the top of the page holds the line "Key:", with the name of the web key of the install. The page of another program shows no such line.
+Check that the page shows the right install: after the login, the top of the page shows the login name of the user. The page of another program shows no such line.
 
 When the check fails: the tunnel is on the wrong port, or the web app is down. Check the tunnel, then step 6 on the server.
 
@@ -221,7 +220,7 @@ When the local port 8090 is in use on the laptop, use another local port, for ex
 ssh -L 18090:127.0.0.1:8090 <server>
 ```
 
-Pick a port that no program holds. When the port is in use, ssh can keep the session and bind the port on IPv6 only. Then `127.0.0.1` reaches the other program of the port, and the page shows no "Key:" line.
+Pick a port that no program holds. When the port is in use, ssh can keep the session and bind the port on IPv6 only. Then `127.0.0.1` reaches the other program of the port, and the page shows no login page of the store.
 
 The web app accepts only the hosts `127.0.0.1:8090` and `localhost:8090` by default. For the new port, put this line in `~/kenweave/.env`, with your port in place of `<port>`:
 
@@ -243,7 +242,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/
 
 ## The admin writes of the web app
 
-The web app has no login. A reader who reaches the port of the web app gets the rights of the key of the web app. For that reason, the writes on the admin pages are off by default. The switch guards these writes:
+The web app has a login (step 2). A visitor without a session reaches the login page only. A reader who logs in gets the rights of the user, and the writes on the admin pages stay off by default. The switch guards these writes:
 
 - The delete and the forget of a person.
 - The keys: make and change a key, grant and revoke its labels, and change its role, its kind, its default label, its person and its public key. Enable and disable a key.
@@ -261,6 +260,81 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
 Only the value 1 turns the writes on. To turn them off, remove the line from `.env`, and start the web app again. The settings of the web app go into `.env`, not into `.env.secrets`, because they are not secret.
+
+## The web app behind HTTPS
+
+The web app listens on the loopback address only, and a server reaches it with an SSH tunnel (step 9). When the web app answers over HTTPS, for example behind a reverse proxy with TLS, put the line below in `~/kenweave/.env`, and start the web app again:
+
+```
+KENWEAVE_WEB_HTTPS=1
+```
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
+```
+
+With the setting on, the session cookie and the form cookie get the flag Secure, and every answer gets the header Strict-Transport-Security. The web app also accepts the https form of its hosts for the Origin check of the forms.
+
+Set the setting only when the web app answers over HTTPS. A browser drops the Secure cookies on plain http, and then the login does not work. Keep the setting off for the loopback install with the SSH tunnel.
+
+## The free limit and the license
+
+The free core holds one active user and five active agent keys. A license key raises these limits and opens the paid pages. Without a license, the store holds the free numbers. The paid pages do not start. Those pages are the users page, the shared label pages and the invites. A GET of their paths gives the answer of a page that does not exist. The audit pages need a license that holds the feature `audit`.
+
+The license key is a signed token. Kenweave signs it with a private key that never leaves the hands of Kenweave. The store checks it without a network. The token holds the customer, the plan, the features, the number of agent keys, the number of users and the end date. A token without the field `users` allows the free number of users. The start log of the store names the plan, the end date and the fingerprint of the token. It also names the numbers of users and agent keys. The log holds no token. The fingerprint is the first 12 characters of the sha256 of the token. It is not secret, and it names the token in a report without giving it away.
+
+To use a license, put the line below in `~/kenweave/.env.secrets`, and restart the store and the web app:
+
+```
+KENWEAVE_LICENSE_KEY=<token>
+```
+
+The token is secret: the file `.env.secrets` has the mode 600, like the other secrets. The gate reads the license at the start: a new token needs a restart of the store and the web app. The CLI reads the license on every call, so the CLI sees a new token at once.
+
+At the limit, the store refuses a new user, or a user that becomes active again, with the error of the limit. The error gives the limit and the link of the licensing page, and it names no other user. No user stops when a license ends: each user keeps the login and the keys. Only a new user, or a user that becomes active again, needs the license.
+
+In a free install the paid items stay in the menus, with the badge "Pro". They link to a feature page that says what the feature does. Only the install admin sees them. The setting `paid_features` off, on the page "General" below, hides the badges and the feature pages.
+
+## The page General
+
+The page "General" (`/admin/general`) holds the install settings. The item shows in the Settings menu. The Settings menu always shows for an admin of the install. The item General is a core item. A member gets the 403 of the other admin pages. The page shows no data of the store.
+
+The page holds two toggles:
+
+- **Show the page card** (`page_card`). The card at the right of each page shows what the page can do, and it links to the help pages. The toggle off hides the cards. The item Help and the help pages stay.
+- **Show the paid features** (`paid_features`). In a free install the menus show the paid items with the badge "Pro", and they link to the feature pages. The toggle off hides the badges and the feature pages. A GET of a feature page then gives the plain 404.
+
+An operator can set each setting without the web app, with the environment setting of the name below. The values are `on` and `off`, the same as `kenweave settings set`:
+
+| Setting | Environment setting | Values |
+|---|---|---|
+| `page_card` | `KENWEAVE_PAGE_CARD` | `on`, `off` |
+| `paid_features` | `KENWEAVE_PAID_FEATURES` | `on`, `off` |
+
+Put the line in `~/kenweave/.env`, with your value in place of `<value>`, and start the web app again:
+
+```
+KENWEAVE_PAGE_CARD=<value>
+```
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
+```
+
+The order of the sources stays: a row of the table `install_settings` (from the page or the CLI) wins, and the environment gives the default when there is no row. Without both the code holds the default. The default is `on` for the two toggles. A bad value stays out, and the default holds.
+
+A change on the page works for the next page. No restart is necessary. The store keeps each setting in one row of the table `install_settings` (migration 0034). A row is made after a change, and only then: a save of the value that already holds writes no row. Each change on the page writes an audit row with the user of the session.
+
+The page shows the source of each value: `default` (the code), `.env` (the environment setting) or `page` (a row of the table, from this page or the CLI). When a row exists and the environment sets another value, the page says so: the row wins. Change one of the two values, or remove the line from `.env`.
+
+The CLI shows and sets the same values:
+
+```
+kenweave settings list
+kenweave settings set page_card off
+```
+
+`settings list` shows the name, the value and the source of each setting, with the same three sources. A set writes the row only when the value changes. The CLI writes no audit rows, because the operator has no key. Only the page writes them.
 
 ## Use an existing Postgres on this machine
 
@@ -392,7 +466,7 @@ The service `postgresql` restarts all clusters at once. The name of one cluster 
 bash ~/install.sh --finish --yes --dir ~/kenweave
 ```
 
-Without `--yes`, the run asks for the name of the web app key and for the bots, when the step 2 did not set them. An agent run has no terminal for the prompt, so an agent uses `--yes`.
+Without `--yes`, the run asks for the login name of the first user and for the bots, when the step 2 did not set them. An agent run has no terminal for the prompt, so an agent uses `--yes`.
 
 Expected: the script runs the migrations, makes the keys, starts the store and the web app, waits for `/health` and prints the next steps, as the step 4 above.
 
@@ -452,6 +526,85 @@ In the config of your gateway, the server and the header, in the form of the gat
 
 A Hermes bot connects to the server through the gateway, and the tools reach the bot with the prefix of the gateway. The write tools need a requester that the gateway sets. Install the plugin `people-requester` of the store, as in [docs/howtos/hermes-requester.md](https://github.com/kenweave/kenweave/blob/main/docs/howtos/hermes-requester.md). The key of the bot goes in the config of the gateway, as the `static_headers` above.
 
+## A cloud bot (the Bearer header)
+
+A cloud bot reaches the store over the public internet, and its client can send the key only as `Authorization: Bearer <key>`. Step 6 of the multi-user plan adds this header. The setting `KENWEAVE_MCP_BEARER` turns it on, with the value `1`. With the setting on, the store reads the key from `Authorization: Bearer <key>` or from `X-Kenweave-Key`. A request with both headers gets the one `401`, so a client cannot mix two keys.
+
+The setting stays off behind a gateway such as LiteLLM. The test of 2026-11-17 showed that a client header cannot change the key of `static_headers`. It adds a separate `Authorization` header. With the setting on, such a request holds both headers and gets the `401`. The bots of an install with a gateway keep the setting off.
+
+### The settings
+
+Add both settings to the environment of the MCP server container and restart it. The settings hold the MCP server on port 8000, not the web app.
+
+| Setting | Value |
+|---|---|
+| `KENWEAVE_MCP_BEARER` | `1`: the store reads the key from `Authorization: Bearer <key>` too. |
+| `KENWEAVE_MCP_HOSTS` | the host names of the install, comma separated. |
+
+The store refuses to start when `KENWEAVE_MCP_BEARER` is on and `KENWEAVE_MCP_HOSTS` is empty: a store that a cloud bot reaches needs the Host check.
+
+The Host check refuses a request with a `Host` that is not in the list, with `421`. It refuses an `Origin` that is not `http://` or `https://` and a host of the list, with `403`. A request without `Origin` passes, because a cloud client sends none. `/health` stays open, as today.
+
+Each entry of `KENWEAVE_MCP_HOSTS` must be the host as the client sends it, with the port when the port is not the default: the check compares the `Host` header with the list exactly, also the case. A client normally sends the host name in lower case and leaves out the default port. The form `host:*` allows any port, for example `store.example.net:*`. The list holds host names, not IP addresses: the `Host` header holds the name that the client called, so a public IP address that changes needs no change of the list.
+
+The check of the step 8 runs inside the install and reaches the store as `store:8000`. Add that entry to the list too, so the check passes: `store.example.net,store:8000`.
+
+### The reverse proxy
+
+Put a reverse proxy in front of the MCP server, with HTTPS, and send only the path `/mcp` to the store. Nginx Proxy Manager (NPM) is a common choice for the proxy. Do not send the web app port through this proxy.
+
+Set the rate limit for each IP address. Put the zone in `/data/nginx/custom/http_top.conf`:
+
+```nginx
+limit_req_zone $binary_remote_addr zone=kenweave_mcp:10m rate=60r/m;
+```
+
+and put this line in the advanced config of the proxy host, or in a custom location for `/mcp` only:
+
+```nginx
+limit_req zone=kenweave_mcp burst=120 nodelay;
+```
+
+An MCP client keeps one session open and retries a failed call. The burst gives room for a normal session and still stops a flood. Choose the numbers for your install.
+
+### A narrow key
+
+Make a key for the cloud bot with the labels it needs only, and read access where read is enough. A narrow key limits the damage of a leak.
+
+```bash
+docker exec <server> kenweave keys add --name cloud-bot --access read --labels family
+```
+
+### The config of a cloud client
+
+In the config of the cloud client, the server with the Bearer header. Take the key of the bot from `~/kenweave/keys.txt` and put it in place of `<KEY>`:
+
+```json
+{
+  "mcpServers": {
+    "kenweave": {
+      "type": "http",
+      "url": "https://store.example.net/mcp",
+      "headers": {
+        "Authorization": "Bearer <KEY>"
+      }
+    }
+  }
+}
+```
+
+Send the key in one header only. A request with both headers gets the `401`.
+
+### The check with the Bearer header
+
+The check of the step 8 gets the option `--bearer`. It sends the key as `Authorization: Bearer` and proves the header with your own tool. The default stays `X-Kenweave-Key`.
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T --user "$(id -u):$(id -g)" --volume ~/kenweave:/work store kenweave mcp check --dir /work --bearer </dev/null
+```
+
+Expected: the line "The check sends the key as Authorization: Bearer.", then one line per key with the text "the store answered", and after them the line "All the keys of keys.txt work with the store.".
+
 ## The first useful query
 
 1. In the web app (`http://127.0.0.1:8090`), add one person, for example the name `Eva`.
@@ -464,9 +617,17 @@ When the bot finds the person, the install is done. When the bot finds no one, c
 
 The store runs the migrations at each start. The version of the images is in the image lines of `~/kenweave/docker-compose.yaml` (the default of `KENWEAVE_IMAGE`). To upgrade to a new tag:
 
+Find the type of the install first. The line `COMPOSE_PROFILES=db` of `~/kenweave/.env` marks the normal install. Without it, the install is a --no-db install. Some steps below give the command of both types:
+
+```
+grep -q '^COMPOSE_PROFILES=db' ~/kenweave/.env && echo "normal install" || echo "--no-db install"
+```
+
+Expected: `normal install` or `--no-db install`.
+
 1. Read the release notes of the new tag. The notes of one tag are on `https://github.com/kenweave/kenweave/releases/tag/<tag>`, for example [v0.1.0](https://github.com/kenweave/kenweave/releases/tag/v0.1.0). The notes of each tag between the old and the new version count. The [list of the releases](https://github.com/kenweave/kenweave/releases) shows them all. A release with a breaking change says so under "Breaking changes". The version that runs is in the image lines of the Compose file of the install.
 
-2. Count the data first, and make a dump of the database. The count shows the rows of the store per type, and the step 6 runs the count again and compares the two counts. Keep the output of the count. The count of the normal install:
+2. Count the data first, and make a dump of the database. The count shows the rows of the store per type, and the step 7 runs the count again and compares the two counts. Keep the output of the count. The count of the normal install:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -U kenweave -d kenweave -Atc 'SELECT type, count(*) FROM entities GROUP BY type ORDER BY type' </dev/null
@@ -481,8 +642,10 @@ sudo -u postgres psql -p <port> -d kenweave -Atc 'SELECT type, count(*) FROM ent
 The dump holds the personal data of the store, so give it the mode 600 and keep it out of a shared folder. The `umask` in the command sets the mode before the file exists, so the file never has a wider mode. The dump of the normal install:
 
 ```
-( umask 077 && docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db pg_dump -U kenweave kenweave </dev/null > ~/kenweave-backup-$(date +%F-%H%M).sql )
+( umask 077 && docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db pg_dump -U kenweave kenweave </dev/null > ~/kenweave-backup-$(date +%F-%H%M).sql && echo "dump: ok" )
 ```
+
+The `echo` runs only when the dump succeeded, so it shows the exit code of the dump. The check prints a fixed line and no part of the dump, because the dump holds the personal data.
 
 The name holds the date and the time, so a second dump on the same day does not replace the first.
 
@@ -499,8 +662,10 @@ For a --no-db install, make the dump with the tools of your Postgres.
 3. Check the local changes of the Compose file. The download of the step 4 replaces the file, so find the local changes before it. The command below reads the old tag from the image lines of the file, downloads the Compose file of that tag, and compares the two. The URL is the raw URL, not the release URL: the old tag may be a release without files (the releases up to v0.1.0), and the raw URL of the tag always holds the file of that tag:
 
 ```
-OLD_TAG=v$(grep -m 1 -o 'kenweave/kenweave:[^@}]*' ~/kenweave/docker-compose.yaml | cut -d: -f2) && echo "$OLD_TAG" && curl -fsSL "https://raw.githubusercontent.com/kenweave/kenweave/$OLD_TAG/docker-compose.install.yml" | diff - ~/kenweave/docker-compose.yaml
+OLD_TAG=v$(grep -m 1 -o 'kenweave/kenweave:[^@}]*' ~/kenweave/docker-compose.yaml | cut -d: -f2) && echo "$OLD_TAG" && curl -fsSL -o /tmp/kw-old-compose.yaml "https://raw.githubusercontent.com/kenweave/kenweave/$OLD_TAG/docker-compose.install.yml" && diff /tmp/kw-old-compose.yaml ~/kenweave/docker-compose.yaml
 ```
+
+The command downloads the old Compose file to a temporary file first, and it runs the diff only when the download worked. When the download fails, the chain stops at the `curl`, and no diff appears. A failed download and a real difference stay apart.
 
 Expected: the old tag, for example `v0.1.0`, and no difference. A difference in a comment line (a line that starts with `#`) does not count. In a `--no-db` install, the diff also shows the block `networks:` at the end of the file. That is correct: `install.sh` wrote it, and the step 4 writes it again.
 
@@ -509,10 +674,17 @@ When the diff shows another change, move each setting into `.env` (Compose reads
 4. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag from the release of the tag, in its place:
 
 ```
-KENWEAVE_TAG=v0.2.0
-cp -p ~/kenweave/docker-compose.yaml ~/kenweave/docker-compose.yaml.old
-curl -fsSL -o ~/kenweave/docker-compose.yaml "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/docker-compose.install.yml"
+KENWEAVE_TAG=v0.3.0-rc1
+if [ -e ~/kenweave/docker-compose.yaml.old ]
+then
+  echo "docker-compose.yaml.old exists. Move it aside first, because the step overwrites it."
+else
+  cp -p ~/kenweave/docker-compose.yaml ~/kenweave/docker-compose.yaml.old
+  curl -fsSL -o ~/kenweave/docker-compose.yaml "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/docker-compose.install.yml"
+fi
 ```
+
+The `cp` runs only when `docker-compose.yaml.old` does not exist. When the file exists, an upgrade step ran before. The step prints the warning instead of overwriting the file. Move the file aside, and run the step again.
 
 For a `--no-db` install, write the block `networks:` of the install again. It keeps the subnet of the network the same, and the line of `pg_hba.conf` allows that subnet. Without it, the subnet can change after a `down` and `up`, and Postgres refuses the store. The command reads the subnet from the line `KENWEAVE_SUBNET` of `.env`, and it writes nothing when the line is empty:
 
@@ -536,13 +708,47 @@ mv ~/kenweave/docker-compose.yaml.old ~/kenweave/docker-compose.yaml
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
 ```
 
-6. Run the checks of the install steps 5, 6 and 8 (the sections "5. The store answers", "6. The web app answers" and "8. The store answers a tool call"). And list the keys:
+6. The first user and the login (an upgrade from Kenweave 0.2.0 or older).
+
+This step is for an upgrade from Kenweave 0.2.0 or older. The step 3 shows the old tag. Kenweave 0.3.0 adds the users and the login. An install of Kenweave 0.2.0 or older has no users, and its web app used the key KENWEAVE_UI_KEY. The upgrade runs the migrations 0030 and 0031, and they make the first user, the web keys and the login. An install of Kenweave 0.3.0 or newer has the users already, and this step does not apply.
+
+The migration makes the first user from the oldest key of the kind person with the role admin. The login is the name of that key in lower case. Without such a key the store makes the user owner. Each person key with the role member gets a user of its own, with the role member. The other keys belong to the admin user, also the keys of the bots. The user has no password.
+
+Find the login name:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave users list </dev/null
+```
+
+Expected: one line per user, with the login, the role, the state, the count of the keys, the person and the full name. The line of the first user shows the role admin.
+
+Make the one-time link for the first user. Put the login in place of `<login>`:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave users link <login> </dev/null
+```
+
+Expected: the link `/link/<token>`, or the full link when the setting KENWEAVE_WEB_URL names the address of the web app. The link works one time and ends after 24 hours. A new link ends the older open links. The store sends no mail. Open the link in the browser, and set the password of the first user.
+
+The key KENWEAVE_UI_KEY does nothing now. It can go from `~/kenweave/.env.secrets`: remove the line, and start the web app again:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
+```
+
+The store writes one notice in the log when it finds the setting, and the notice names no value. The tunnel of the step 9 now shows the login page. Log in with the login name of the first user and the password of the link.
+
+When the check fails: `users link` names a login that does not exist. Run `users list` again, and pick the login of the line with the role admin. The link page gives 404 when the link is used, ended or unknown: make a new link with `users link`.
+
+7. Run the checks of the install steps 5, 6 and 8 (the sections "5. The store answers", "6. The web app answers" and "8. The store answers a tool call"). And list the keys:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave keys list </dev/null
 ```
 
 Expected: the store answers, and the keys and the data are the same as before.
+
+An upgrade that changes the tools needs a restart and a new session for every agent that uses the store. The release notes of the new tag say so (the step 1).
 
 Check that the migrations ran. The `kenweave` command has no migrate command, so the check runs the migrate module in the store container:
 
@@ -560,7 +766,7 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -U 
 
 A key that you disabled since the install shows as refused in the check, and that is correct. Then the check ends with the line "The check needs a key that the store accepts" and a non-zero exit code. To see the exit code, run `echo "exit: $?"` as the next command after the check. Compare the refused names with `keys list`: each refused key must be disabled there, and each active key of keys.txt must show "the store answered".
 
-7. Going back (the normal install): the migrations go forward only. To go back, put the old Compose file back, remove the database volume, restore the dump into the empty database, and start the stack. First pick the dump, before anything changes. The `down -v` below removes the database volume, so the dump must exist before it runs. The command takes the newest dump:
+8. Going back (the normal install): the migrations go forward only. To go back, put the old Compose file back, remove the database volume, restore the dump into the empty database, and start the stack. First pick the dump, before anything changes. The `down -v` below removes the database volume, so the dump must exist before it runs. The command takes the newest dump:
 
 ```
 DUMP=$(ls -t ~/kenweave-backup-*.sql | head -n 1) && ls -l "$DUMP"
@@ -587,7 +793,9 @@ The store of the old image finds the migrations already applied, and it answers 
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml down -v
 ```
 
-2. Check that the stack is down, while the Compose file still exists (the step 3 deletes it):
+An install with an existing Postgres has no volume of its own. The command is correct for both installs. It removes the containers, and it removes the volume only when the install made one.
+
+2. Check that the stack is down, while the Compose file still exists (the step 4 deletes it):
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml ps
@@ -595,7 +803,63 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml ps
 
 Expected: no container.
 
-3. Remove the install folder:
+3. Undo the changes on the host Postgres. This step is only for an install with an existing Postgres (the section "Use an existing Postgres on this machine"). A normal install needs nothing on the host, because its database is in the volume that the step 1 removed. An install with an existing Postgres changed the host in the steps 1 and 3 of that section. This step undoes those changes. The step 4 deletes the install folder. The folder holds the line `KENWEAVE_SUBNET` of `~/kenweave/.env`. So read the subnet and the port of the cluster before the step 4:
+
+```
+grep -m 1 '^KENWEAVE_SUBNET=' ~/kenweave/.env
+sudo pg_lsclusters
+```
+
+Expected: the first command shows the line `KENWEAVE_SUBNET=<subnet>`. The second shows the line of the cluster 18, with the port in the second column and the state `online` in the third column. Note the port. The commands below take it as `<port>`.
+
+Drop the database and the role of the step 1 of that section. The role owns the database, so the database goes first:
+
+```
+sudo -u postgres psql -p <port> -c 'DROP DATABASE kenweave;'
+sudo -u postgres psql -p <port> -c 'DROP ROLE kenweave;'
+```
+
+Expected: no error. The two checks below print `0`:
+
+```
+sudo -u postgres psql -p <port> -Atc "SELECT count(*) FROM pg_database WHERE datname = 'kenweave'"
+sudo -u postgres psql -p <port> -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'kenweave'"
+```
+
+Remove the line of `pg_hba.conf` of the step 3 of that section, for the subnet of the install. The command reads the subnet from the line `KENWEAVE_SUBNET` of `~/kenweave/.env`, and it removes the line that the step 3 wrote. It stops without a write when the subnet is empty or the line is not in the file (a non-zero exit code means the chain stopped before the write). The `tee` keeps the mode 640 and the owner `postgres` of the file:
+
+```
+SUBNET=$(grep -m 1 '^KENWEAVE_SUBNET=' ~/kenweave/.env | cut -d= -f2) && [ -n "$SUBNET" ] && LINE="host    kenweave    kenweave    $SUBNET    scram-sha-256" && sudo grep -q -F "$LINE" /etc/postgresql/18/main/pg_hba.conf && sudo grep -v -F -x "$LINE" /etc/postgresql/18/main/pg_hba.conf > /tmp/kw-pg-hba.$$ && sudo tee /etc/postgresql/18/main/pg_hba.conf < /tmp/kw-pg-hba.$$ > /dev/null && rm /tmp/kw-pg-hba.$$ && ! sudo grep -q -F "$LINE" /etc/postgresql/18/main/pg_hba.conf && echo gone
+```
+
+Expected: `gone`. A non-zero exit code without the output means the chain stopped before the write, and the file holds no such line.
+
+Remove the file of `listen_addresses` of the step 3 of that section. The step 3 wrote it to `/etc/postgresql/18/main/conf.d/kenweave.conf`:
+
+```
+sudo rm /etc/postgresql/18/main/conf.d/kenweave.conf
+```
+
+Expected: no error. The check below prints `gone`:
+
+```
+test ! -e /etc/postgresql/18/main/conf.d/kenweave.conf && echo gone
+```
+
+Restart the cluster, as the step 3 of that section did. The service name holds the version and the cluster name of `pg_lsclusters`, as that step explains (for the line `18/main`):
+
+```
+sudo systemctl restart postgresql@18-main
+```
+
+Expected: no error. The cluster is `active`, and the SHOW below prints the value of `postgresql.conf` without the address of the Docker network (for a clean Debian install, `localhost`):
+
+```
+sudo systemctl is-active postgresql@18-main
+sudo -u postgres psql -p <port> -Atc 'SHOW listen_addresses'
+```
+
+4. Remove the install folder:
 
 ```
 rm -rf ~/kenweave
@@ -609,7 +873,7 @@ mv ~/kenweave ~/kenweave-old-$(date +%Y%m%d-%H%M%S)
 
 The script then accepts a new install, because the `down -v` of the step 1 removed the containers and the volume, and the folder is gone. The user removes the old folder later.
 
-4. Check that no container of the install remains:
+5. Check that no container of the install remains:
 
 ```
 docker ps -a --filter name=kenweave

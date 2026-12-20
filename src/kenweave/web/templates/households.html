@@ -2,18 +2,50 @@
 {% block title %}Households{% endblock %}
 {% block content %}
 <h1>Households and places</h1>
+{% include "help/fold.html" %}
 <form method="get" action="/households" class="row">
-  <select name="label" class="select narrow">
+  <input class="input" type="search" name="q" value="{{ q }}" placeholder="Search by name">
+  <select name="label" class="select label-filter">
     <option value="">All labels</option>
     {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
   </select>
-  <button class="btn btn-primary narrow">Filter</button>
+  <button class="btn btn-primary narrow">Search</button>
 </form>
 {% if scope.can_write %}<p><a href="/households/new">Add a household</a> · <a href="/places/new">Add a place</a></p>{% endif %}
+{% if places %}
 <table class="table table-compact">
   {% for h in places %}
   <tr><td dir="auto"><a href="/households/{{ h.id }}">{{ h.name }}</a> <span class="muted small">{{ h.category or 'place' }}</span></td>
       <td class="muted" dir="auto">{% if h.address %}{{ h.address.street }}{% if h.address.unit %} (unit {{ h.address.unit }}){% endif %}{% if h.address.city %}, {{ h.address.city }}{% endif %}{% endif %}</td></tr>
-  {% else %}<tr><td class="muted">No households yet.</td></tr>{% endfor %}
+  {% endfor %}
 </table>
+{% else %}
+{# The empty states (step 2 of the help plan), as on the People page: the #}
+{# filter texts, the plain show-all link and the scope-bound read text. #}
+{% if q and label %}
+<div class="card empty-state">
+  <p>No household or place has this name and this label. Try a part of the name or a different label.</p>
+  <p class="empty-state-actions"><a href="/households">Show all households and places</a></p>
+</div>
+{% elif q %}
+<div class="card empty-state">
+  <p>No household or place has this name. Try a part of the name.</p>
+  <p class="empty-state-actions"><a href="/households">Show all households and places</a></p>
+</div>
+{% elif label %}
+<div class="card empty-state">
+  <p>No household or place holds this label. Try a different label.</p>
+  <p class="empty-state-actions"><a href="/households">Show all households and places</a></p>
+</div>
+{% elif scope.can_write %}
+<div class="card empty-state">
+  <p>Add a household for a family, or a place such as a school.</p>
+  <p class="empty-state-actions"><a href="/households/new">Add a household</a> · <a href="/places/new">Add a place</a></p>
+</div>
+{% else %}
+<div class="card empty-state">
+  <p>Your labels hold no households or places.</p>
+</div>
+{% endif %}
+{% endif %}
 {% endblock %}

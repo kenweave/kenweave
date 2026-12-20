@@ -10,6 +10,7 @@ from kenweave import admin_cli, mcp_check
 from kenweave.seed import DEV_KEYS
 
 from .test_http import base_url  # noqa: F401  (module fixture)
+from .test_mcp_bearer import base_url_bearer  # noqa: F401  (module fixture)
 
 
 def _args(*argv: str):
@@ -47,6 +48,32 @@ def test_the_check_fails_on_a_key_the_store_refuses(tmp_path, capsys, base_url):
     assert "The key 'family-bot': the store refused the key." in out.out
     assert "wrong-key-0000" not in out.out
     assert "wrong-key-0000" not in out.err
+
+
+def test_the_bearer_option_sends_the_authorization_header(tmp_path, capsys, base_url_bearer):
+    # The answer 3 of the build of step 6 (2026-12-17): --bearer sends the key
+    # as Authorization: Bearer, for an install with KENWEAVE_MCP_BEARER on.
+    # The output holds the name of the key, never the value.
+    key = DEV_KEYS["family-bot"]
+    (tmp_path / "keys.txt").write_text(f"family-bot  {key}\n")
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url_bearer, "--bearer"))
+    assert rc == 0
+    out = capsys.readouterr()
+    assert "The check sends the key as Authorization: Bearer." in out.out
+    assert "The store answered the tool call with the key 'family-bot'." in out.out
+    assert key not in out.out
+    assert key not in out.err
+
+
+def test_the_bearer_option_fails_when_the_store_ignores_it(tmp_path, capsys, base_url):
+    # The setting off: the store ignores Authorization, so the check with
+    # --bearer fails like a wrong key. The default stays X-Kenweave-Key.
+    (tmp_path / "keys.txt").write_text("family-bot  wrong-key-0000\n")
+    rc = mcp_check.execute(_args("--dir", str(tmp_path), "--url", base_url, "--bearer"))
+    assert rc == 1
+    out = capsys.readouterr()
+    assert "The key 'family-bot': the store refused the key." in out.out
+    assert "wrong-key-0000" not in out.out
 
 
 def test_the_check_fails_on_a_store_that_does_not_answer(tmp_path, capsys):

@@ -2,10 +2,15 @@
 {% block title %}Review{% endblock %}
 {% block content %}
 <h1>Contact review</h1>
+{% include "help/fold.html" %}
 <p class="muted">The items that are due, grouped by kind, oldest date first.
 The list has no person the key cannot see.</p>
 {% if not groups %}
-<p>Nothing is due.</p>
+{# The empty state (step 2 of the help plan): no action, as the table of the #}
+{# plan says. #}
+<div class="card empty-state">
+  <p>Nothing is due.</p>
+</div>
 {% endif %}
 {% for kind, group in groups %}
 <h2>{{ kind }} ({{ group|length }})</h2>

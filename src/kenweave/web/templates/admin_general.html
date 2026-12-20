@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}General{% endblock %}
+{% block content %}
+{# The page General (step 1 of the help plan): the install settings of the #}
+{# whole store. The page holds no data of the store (the leak rule of the #}
+{# plan), and a member gets the 403 of the other admin pages (the answer 5 #}
+{# of the build prompt). The gate is the role admin only (the answer 3): the #}
+{# toggles change the help text, and they change no data. #}
+{# Each toggle shows the source of its value (default, .env or page) and a #}
+{# note when a row exists and the environment sets another value: the row #}
+{# wins, and the page says so. #}
+<h1>General</h1>
+<p class="muted">The two toggles of the install. A change works for the next page. The command <code>kenweave settings</code> shows the same values. The source of each value is <code>default</code>, <code>.env</code> (the environment setting) or <code>page</code> (a row of the table, from this page or the CLI).</p>
+<section class="card">
+  <h2>Show the page card</h2>
+  <p class="muted">The card at the right of each page shows what the page can do, and it links to the help pages.</p>
+  {% if page_card_clash %}
+  <p class="muted small">The environment setting KENWEAVE_PAGE_CARD is {{ page_card_env }}. The value on this page wins. Change one of the two values, or remove the line from .env.</p>
+  {% endif %}
+  <p class="muted small">The source of the value: {{ page_card_source }}.</p>
+  <form method="post" action="/admin/general">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="setting" value="page_card">
+    <label class="checkbox">
+      <input type="checkbox" name="value" value="on" {% if page_card %}checked{% endif %}>
+      Show the page card
+    </label>
+    <p><button class="btn btn-primary" type="submit">Save</button></p>
+  </form>
+</section>
+<section class="card">
+  <h2>Show the paid features</h2>
+  <p class="muted">In a free install the menus show the paid items with the badge Pro. They link to the feature pages.</p>
+  {% if paid_features_clash %}
+  <p class="muted small">The environment setting KENWEAVE_PAID_FEATURES is {{ paid_features_env }}. The value on this page wins. Change one of the two values, or remove the line from .env.</p>
+  {% endif %}
+  <p class="muted small">The source of the value: {{ paid_features_source }}.</p>
+  <form method="post" action="/admin/general">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="setting" value="paid_features">
+    <label class="checkbox">
+      <input type="checkbox" name="value" value="on" {% if paid_features %}checked{% endif %}>
+      Show the paid features
+    </label>
+    <p><button class="btn btn-primary" type="submit">Save</button></p>
+  </form>
+</section>
+{% endblock %}

@@ -2,6 +2,7 @@
 {% block title %}{{ project.name }}{% endblock %}
 {% block content %}
 <h1 dir="auto">{{ project.name }}</h1>
+{% include "help/fold.html" %}
 <p class="muted">{{ project.status or 'active' }}</p>
 <dl class="dl"><dt>Labels</dt><dd>{% for l in labels %}{{ l.name }}{{ ', ' if not loop.last }}{% else %}-{% endfor %}</dd></dl>
 {% if project.description %}<p dir="auto">{{ project.description }}</p>{% endif %}

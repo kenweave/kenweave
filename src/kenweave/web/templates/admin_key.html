@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{# The restricted page of one key of another user (the build of step 4, plan #}
+{# part 4): the name, the user, the kind and the state only, and the forms of #}
+{# the admin. It shows no labels, no default label, no field groups and no #}
+{# access: a label name can be a private name of that user. #}
+{% block title %}Key: {{ name }}{% endblock %}
+{% block content %}
+<p><a href="/admin/keys">All keys</a></p>
+<h1><code>{{ name }}</code> <span class="muted">of user {{ user }}</span></h1>
+<p class="muted">A key of another user. The page shows the name, the user, the kind and the state only. The labels, the default label and the field groups stay private to its user.</p>
+{% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
+{% if not admin_writes %}<p class="muted">Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on.</p>{% endif %}
+<section class="card">
+  <h2>Kind</h2>
+  <dl class="dl">
+    <dt>Kind</dt><dd>{{ kind }}</dd>
+  </dl>
+  <form method="post" action="/admin/keys/{{ key_id }}/kind">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="kind">Kind</label>
+    <select class="select" id="kind" name="kind">
+      <option value="agent"{% if kind == "agent" %} selected{% endif %}>agent</option>
+      <option value="person"{% if kind == "person" %} selected{% endif %}>person</option>
+    </select>
+    <button class="btn btn-secondary">Set kind</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Requester key</h2>
+  <p>{% if public_key_set %}A public key is set. The key can sign the requester proof.{% else %}No public key. The key cannot sign the requester proof.{% endif %}</p>
+  <form method="post" action="/admin/keys/{{ key_id }}/requester-key">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="public_key">Public key</label>
+    <input class="input" id="public_key" name="public_key" value="" placeholder="the base64 of the raw key">
+    <p class="help">An empty value clears the key.</p>
+    <button class="btn btn-secondary">Set key</button>
+  </form>
+</section>
+<section class="card">
+  <h2>State</h2>
+  <p>The key is {{ "active" if active else "disabled" }}. A disabled key fails at once.</p>
+  {% if active %}
+  <form method="post" action="/admin/keys/{{ key_id }}/disable" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn btn-danger">Disable the key</button>
+  </form>
+  <p class="help">An admin disables a key of another user, for example after a leak. The disable marks the key: the owner makes a new value, or asks an admin to enable it (the review of PR 173).</p>
+  {% else %}
+  {% if disabled_by_admin %}
+  <p class="alert alert-error">Warning: the key got no new value after the admin disable. When you enable it, the old value works again.</p>
+  {% endif %}
+  <form method="post" action="/admin/keys/{{ key_id }}/enable" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn btn-secondary">Enable the key</button>
+  </form>
+  <p class="help">An admin enables each disabled key, also without a new value. The enable clears the mark of an admin disable.</p>
+  {% endif %}
+</section>
+{% endblock %}

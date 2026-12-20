@@ -19,6 +19,8 @@ from kenweave.errors import StoreError
 from kenweave.merge import merge_person
 from kenweave.scope import Scope
 
+from .conftest import make_key
+
 # The page of the seed enrichment, and a second page for the sources of this module.
 PAGE = "https://harbor-bridge.example.org"
 OTHER_PAGE = "https://linden-street.example.org"
@@ -79,18 +81,25 @@ def grant(conn, entity_ids: list[str], fields, extra_labels: list[str] | tuple =
         "INSERT INTO entities (type, display_name) VALUES ('label', %s) RETURNING id",
         (f"src-{uuid.uuid4()}",),
     ).fetchone()["id"]
+    # The label needs an owner, as every label has: make_key without a user_id gives
+    # the key to the one user of the database, and the key can use a private label
+    # only when that user owns it (the guard on key_labels, migration 0032).
+    user_id = str(conn.execute("SELECT id FROM users").fetchone()["id"])
+    conn.execute(
+        "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+        (label, user_id),
+    )
     for entity_id in entity_ids:
         conn.execute(
             "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)", (entity_id, label)
         )
-    key = conn.execute(
-        "INSERT INTO keys (name, key_hash, access, fields)"
-        " VALUES (%s, %s, 'read', %s) RETURNING id",
-        (f"k-{uuid.uuid4()}", uuid.uuid4().hex, list(fields)),
-    ).fetchone()["id"]
-    conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key, label))
-    for extra in extra_labels:
-        conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key, extra))
+    key = make_key(
+        conn,
+        f"k-{uuid.uuid4()}",
+        key_hash=uuid.uuid4().hex,
+        fields=fields,
+        labels=[str(label), *extra_labels],
+    )
     return Scope(
         key_id=str(key),
         name="src",

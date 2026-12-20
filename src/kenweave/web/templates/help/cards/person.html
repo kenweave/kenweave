@@ -1,0 +1,15 @@
+{# The card of the page of a person (step 1 of the help plan). The page shows #}
+{# one person; the card names no person and holds no data of the store (the #}
+{# leak rule, the plan part 1). #}
+<h2>This page</h2>
+<p>One person, with the labels, the relations, the notes and the events of this person.</p>
+{% if scope and scope.can_write %}
+<h2>You can</h2>
+<ul>
+  <li>Edit this person.</li>
+  <li>Add a note, a relation or an event.</li>
+  <li>Export this person to a vCard file.</li>
+</ul>
+{% endif %}
+<h2>Read the help</h2>
+<p><a href="/help/people#change-a-person">People</a></p>

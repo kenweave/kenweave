@@ -1,0 +1,14 @@
+{# The card of the page of a project (step 1 of the help plan). At most 80 #}
+{# words; the card names no project and holds no data of the store (the leak #}
+{# rule, the plan part 1). #}
+<h2>This page</h2>
+<p>One project, with its links, its members and its notes.</p>
+{% if scope and scope.can_write %}
+<h2>You can</h2>
+<ul>
+  <li>Edit this project.</li>
+  <li>Add a member.</li>
+</ul>
+{% endif %}
+<h2>Read the help</h2>
+<p><a href="/help/places-and-projects#open-a-project">Places and projects</a></p>
