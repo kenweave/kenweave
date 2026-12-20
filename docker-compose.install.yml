@@ -58,7 +58,7 @@ services:
       retries: 30
 
   store:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.1}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.1@sha256:53c82cf0f44c9a0817c1da45669622967842e7e72b1af25e24082cf1de15e07f}
     # The host may reboot: Docker starts the container again with the policy.
     restart: unless-stopped
     depends_on:
@@ -99,7 +99,7 @@ services:
 
   # The web app. It has a login (step 2). It listens on the host loopback address only.
   ui:
-    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.1}
+    image: ${KENWEAVE_IMAGE:-kenweave/kenweave:0.3.1@sha256:53c82cf0f44c9a0817c1da45669622967842e7e72b1af25e24082cf1de15e07f}
     # The host may reboot: Docker starts the container again with the policy.
     restart: unless-stopped
     command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
