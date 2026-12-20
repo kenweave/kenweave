@@ -37,6 +37,13 @@ def new_label(conn, key_id: str, name: str) -> str:
     row = conn.execute(
         "INSERT INTO entities (type, display_name) VALUES ('label', %s) RETURNING id", (name,)
     ).fetchone()
+    user_id = conn.execute("SELECT user_id FROM keys WHERE id = %s", (key_id,)).fetchone()[
+        "user_id"
+    ]
+    conn.execute(
+        "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+        (row["id"], user_id),
+    )
     conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key_id, row["id"]))
     return str(row["id"])
 

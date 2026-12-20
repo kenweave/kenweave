@@ -1,20 +1,28 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Export people to vCard</h1>
+{% include "help/fold.html" %}
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 <form method="get" action="/vcard" class="row">
   <input class="input" type="search" name="q" value="{{ q }}" placeholder="Search by name or alias">
-  <select name="label" class="select narrow">
+  <select name="label" class="select label-filter">
     <option value="">All labels</option>
     {% for l in labels %}<option value="{{ l.id }}" {{ 'selected' if l.id == label }}>{{ l.name }}</option>{% endfor %}
   </select>
   <button class="btn btn-primary narrow">Search</button>
 </form>
+{# The count row shows when the store holds rows, also on a page after the #}
+{# last page (the review of PR 198). It stays out when the list is empty #}
+{# (the answer 5 of 2026-12-18): "0 people" above an empty state says the #}
+{# same thing two times. #}
+{% if total %}
 <p class="muted small">{{ total }} {{ 'person' if total == 1 else 'people' }}</p>
+{% endif %}
 <form method="post" action="/vcard">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="q" value="{{ q }}">
   <input type="hidden" name="label" value="{{ label or '' }}">
+  {% if people %}
   <table class="table table-compact people-list">
     {% for p in people %}
     <tr>
@@ -22,20 +30,53 @@
       <td dir="auto"><a href="/people/{{ p.id }}">{{ p.name or p.description or '(no name)' }}</a>
         {% if not p.name and p.description %}<span class="muted small">no name yet</span>{% endif %}</td>
     </tr>
-    {% else %}
-    <tr><td class="muted" colspan="2">No people found.</td></tr>
     {% endfor %}
   </table>
+  {% elif total == 0 %}
+  {# The empty states (step 2 of the help plan), as on the People page; the #}
+  {# show-all link goes to the export list without a query (point 5). A page #}
+  {# after the last page holds no row, but the store holds rows: the state #}
+  {# of an empty store would be wrong there (the review of PR 198). #}
+  {% if q and label %}
+  <div class="card empty-state">
+    <p>No person has this name and this label. Try a part of the name or a different label.</p>
+    <p class="empty-state-actions"><a href="/vcard">Show all people</a></p>
+  </div>
+  {% elif q %}
+  <div class="card empty-state">
+    <p>No person has this name or alias. Try a part of the name.</p>
+    <p class="empty-state-actions"><a href="/vcard">Show all people</a></p>
+  </div>
+  {% elif label %}
+  <div class="card empty-state">
+    <p>No person holds this label. Try a different label.</p>
+    <p class="empty-state-actions"><a href="/vcard">Show all people</a></p>
+  </div>
+  {% elif scope.can_write %}
+  <div class="card empty-state">
+    <p>Add the first person, or import your contacts.</p>
+    <p class="empty-state-actions"><a href="/people/new">Add a person</a> · <a href="/import">Import vCard</a></p>
+  </div>
+  {% else %}
+  <div class="card empty-state">
+    <p>Your labels hold no people.</p>
+  </div>
+  {% endif %}
+  {% endif %}
   {% if total > cap %}
   <p class="muted small">Narrow the search or the label: {{ total }} matches, the limit is {{ cap }}.</p>
   {% endif %}
   {% if pages > 1 %}
   <p class="muted small">The check boxes count for this page only. Use the search or the label for a bigger group.</p>
   {% endif %}
+  {# The two export buttons hide when no person matches (the nit of the #}
+  {# review of PR 198): there is nothing to export. #}
+  {% if total %}
   <div class="row">
     <button class="btn btn-primary narrow">Export the checked people</button>
     <button name="all" value="1" class="btn narrow">Export all matches</button>
   </div>
+  {% endif %}
 </form>
 {% if pages > 1 %}
 <div class="pager">

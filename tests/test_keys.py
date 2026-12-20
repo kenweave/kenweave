@@ -23,28 +23,44 @@ def test_add_key_returns_a_working_key_and_stores_only_the_hash(conn):
     assert key not in str(conn.execute("SELECT * FROM keys WHERE name = 'owner'").fetchall())
 
 
-def test_add_key_takes_a_role(conn):
-    keys.add_label(conn, "friends")
-    key = keys.add_key(conn, "boss", "read", ["friends"], [], None, "admin", "person")
+def test_the_role_comes_from_the_user(conn):
+    # The role lives on the user (migration 0030): a key of the kind person gets the
+    # role of its user, and a key of the kind agent keeps the role member, whatever
+    # the role of the user is. An agent key never opens an admin page.
+    from kenweave import users
+
+    user_id = users.add_user(conn, "boss", role="admin")
+    # The label of the key belongs to the user of the key: labels of the seed user
+    # stay private to that user (migration 0030).
+    keys.add_label(conn, "friends", user_id)
+    key = keys.add_key(conn, "boss-key", "read", ["friends"], [], None, "person", user_id)
     scope = authenticate(conn, key)
     assert scope is not None and scope.role == "admin"
-    with pytest.raises(StoreError, match="member or admin"):
-        keys.add_key(conn, "bad", "read", ["friends"], [], None, "boss")
+    agent_key = keys.add_key(conn, "bot-key", "read", ["friends"], [], None, "agent", user_id)
+    scope = authenticate(conn, agent_key)
+    assert scope is not None and scope.role == "member"
+    # The scope holds the user of the key.
+    assert scope.user_id == user_id
 
 
-def test_set_key_role_changes_the_role_at_once(conn):
-    keys.add_label(conn, "friends")
-    key = keys.add_key(conn, "owner", "read", ["friends"], [], None, "member", "person")
+def test_users_role_changes_the_role_at_once(conn):
+    # `users role` takes the place of `keys role` of the key-kind plan (migration
+    # 0030). The world seed holds one admin user, so a demotion has a second admin.
+    from kenweave import users
+
+    user_id = users.add_user(conn, "boss", role="admin")
+    keys.add_label(conn, "friends", user_id)
+    key = keys.add_key(conn, "boss-key", "read", ["friends"], [], None, "person", user_id)
+    scope = authenticate(conn, key)
+    assert scope is not None and scope.role == "admin"
+    users.set_user_role(conn, "boss", "member")
     scope = authenticate(conn, key)
     assert scope is not None and scope.role == "member"
-    keys.set_key_role(conn, "owner", "admin")
-    scope = authenticate(conn, key)
-    assert scope is not None and scope.role == "admin"
-    # The role is a check column: an unknown role is an error, and no key is an error.
+    # The role is a check column: an unknown role is an error, and no user is an error.
     with pytest.raises(StoreError, match="member or admin"):
-        keys.set_key_role(conn, "owner", "boss")
-    with pytest.raises(StoreError, match="No key named"):
-        keys.set_key_role(conn, "nope", "admin")
+        users.set_user_role(conn, "boss", "chief")
+    with pytest.raises(StoreError, match="No user with the login"):
+        users.set_user_role(conn, "nope", "admin")
 
 
 def test_each_key_is_different(conn):
@@ -142,6 +158,11 @@ def test_the_command_end_to_end(monkeypatch, capsys):
         out = capsys.readouterr()
         return code, out.out, out.err
 
+    # The first user comes before the first keys (migration 0030): a store with no
+    # user refuses `keys add` and names the command.
+    code, _, err = run("keys", "add", "--name", "x", "--access", "read", "--labels", "family")
+    assert code == 1 and "users add" in err
+    assert run("users", "add", "owner", "--role", "admin")[0] == 0
     assert run("labels", "add", "family")[0] == 0
     code, out, err = run(
         "keys", "add", "--name", "owner", "--access", "write", "--labels", "all",
@@ -150,30 +171,58 @@ def test_the_command_end_to_end(monkeypatch, capsys):
     assert code == 0 and out.strip().startswith("ps_") and "ps_" not in err
     key = out.strip()
     code, out, _ = run("keys", "list")
-    assert "owner\twrite\tmember\tperson\tactive" in out and key not in out
+    # The list shows the user of the key, not a role of the key.
+    assert "owner\twrite\towner\tperson\tactive" in out and key not in out
+    # A second user holds a second key with the same name as the first key of the
+    # first user: the key name is unique for each user only (migration 0030). The
+    # second user makes its own private `family` label: label names are unique for
+    # each owner too.
+    assert run("users", "add", "ana")[0] == 0
+    assert run("labels", "add", "family", "--user", "ana")[0] == 0
     code, out, _ = run(
-        "keys", "add", "--name", "ada", "--access", "read", "--labels", "family",
-        "--role", "admin", "--kind", "person",
+        "keys", "add", "--name", "owner", "--access", "read", "--labels", "family",
+        "--user", "ana",
     )  # fmt: skip
     assert code == 0
     code, out, _ = run("keys", "list")
-    assert "ada\tread\tadmin\tperson\tactive" in out
-    # A key of the kind agent (the default) cannot get the role admin.
+    assert "owner\tread\tana\tagent\tactive" in out
+    # A second key with the same name for the same user is refused.
     code, _, err = run(
-        "keys", "add", "--name", "bot", "--access", "read", "--labels", "family", "--role", "admin",
+        "keys", "add", "--name", "owner", "--access", "read", "--labels", "family",
+        "--user", "ana",
     )  # fmt: skip
-    assert code == 1 and "kind agent" in err
-    code, out, _ = run("keys", "role", "--name", "owner", "--role", "admin")
+    assert code == 1 and "exists" in err
+    # The role lives on the user: `users role` changes it, and the keys of the user
+    # follow it at the next call.
+    code, out, _ = run("users", "role", "ana", "admin")
     assert code == 0 and "role admin" in out
+    code, out, _ = run("users", "list")
+    assert "ana\tadmin\tactive" in out
     code, out, _ = run("keys", "list")
-    assert "owner\twrite\tadmin\tperson\tactive" in out
-    code, _, err = run("keys", "role", "--name", "nope", "--role", "admin")
-    assert code == 1 and "No key named" in err
-    code, _, err = run("keys", "add", "--name", "bad", "--access", "write", "--labels", "family")
+    assert "owner\tread\tana\tagent\tactive" in out
+    code, _, err = run("users", "role", "nope", "admin")
+    assert code == 1 and "No user with the login" in err
+    # The last active admin stays: the store refuses the demotion of `owner` while
+    # `ana` is the only other admin... `owner` is admin too, so the demotion works;
+    # then `owner` is the last active admin and the store refuses it.
+    code, out, _ = run("users", "role", "owner", "member")
+    assert code == 0
+    code, _, err = run("users", "role", "ana", "member")
+    assert code == 1 and "last active admin" in err
+    code, _, err = run("users", "disable", "ana")
+    assert code == 1 and "last active admin" in err
+    code, _, err = run(
+        "keys", "add", "--name", "bad", "--access", "write", "--labels", "family",
+        "--user", "owner",
+    )  # fmt: skip
     assert code == 1 and "default label" in err
-    assert run("keys", "disable", "--name", "owner")[0] == 0
+    # Two users hold a key with the name `owner`: the command needs --user.
+    code, _, err = run("keys", "disable", "--name", "owner")
+    assert code == 1 and "More than one key" in err
+    assert run("keys", "disable", "--name", "owner", "--user", "owner")[0] == 0
     assert "disabled" in run("keys", "list")[1]
-    assert run("labels", "list")[1].strip() == "family"
+    # Both users hold a private `family` label: the list shows every label.
+    assert run("labels", "list")[1].split() == ["family", "family"]
 
 
 def test_the_misses_commands(monkeypatch, capsys):
@@ -185,6 +234,10 @@ def test_the_misses_commands(monkeypatch, capsys):
     url = _fresh_database("people_misses_cli_test")
     with psycopg.connect(url, row_factory=dict_row) as conn:
         migrate(conn)
+        # The keys belong to a user (migration 0030).
+        from kenweave import users
+
+        users.add_user(conn, "owner")
         keys.add_label(conn, "friends")
         keys.add_key(conn, "owner", "read", ["friends"], [])
         key = conn.execute("SELECT id FROM keys").fetchone()["id"]
@@ -203,8 +256,10 @@ def test_the_misses_commands(monkeypatch, capsys):
     assert "1 misses deleted" in capsys.readouterr().out
 
 
-def _label_term(conn, code: str) -> str:
-    """A term of the scheme `label` with the code and an English label, as the seed makes."""
+def _label_term(conn, code: str, label_id: str | None = None) -> str:
+    """A term of the scheme `label` with the code and an English label, as the seed makes.
+    With a label_id the term links to the label by ID, as the migration of step 3 and
+    the add path of the vocabulary do."""
     row = conn.execute(
         "INSERT INTO vocabulary_terms (scheme_id, code, definition)"
         " SELECT id, %s, 'A test label.' FROM vocabulary_schemes WHERE code = 'label'"
@@ -216,6 +271,11 @@ def _label_term(conn, code: str) -> str:
         " VALUES (%s, 'en', %s, 'preferred'), (%s, 'nl', 'buurt', 'preferred')",
         (row["id"], code, row["id"]),
     )
+    if label_id is not None:
+        conn.execute(
+            "INSERT INTO vocabulary_label_terms (term_id, label_id) VALUES (%s, %s)",
+            (row["id"], label_id),
+        )
     return str(row["id"])
 
 
@@ -228,7 +288,7 @@ def test_rename_keeps_the_people_the_keys_and_the_vocabulary_term(conn):
     conn.execute(
         "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)", (person, label_id)
     )
-    term_id = _label_term(conn, "around")
+    term_id = _label_term(conn, "around", label_id)
 
     keys.rename_label(conn, "around", "family-circle")
 

@@ -12,6 +12,11 @@ network, for example the run of this command, reaches the store as `store`), or
 the loopback address of this machine (a run on the host). The option and the
 setting hold the base URL of the store, and the command takes the endpoint
 `/mcp` of it.
+
+The header: the option `--bearer` sends the key as `Authorization: Bearer`,
+for an install with the setting KENWEAVE_MCP_BEARER on (step 6 of the
+multi-user plan). Without the option the check sends `X-Kenweave-Key`, the
+default header of the store.
 """
 
 import asyncio
@@ -92,9 +97,10 @@ def _case_of(exc: BaseException) -> str:
     return "the call to the store failed"
 
 
-async def _probe(endpoint: str, key_value: str) -> str | None:
+async def _probe(endpoint: str, key_value: str, bearer: bool = False) -> str | None:
     """None when the store answers the tool call with the key, else the case."""
-    http = httpx2.AsyncClient(headers={"X-Kenweave-Key": key_value})
+    headers = {"Authorization": f"Bearer {key_value}"} if bearer else {"X-Kenweave-Key": key_value}
+    http = httpx2.AsyncClient(headers=headers)
     try:
         async with Client(
             streamable_http_client(endpoint.rstrip("/") + "/mcp", http_client=http)
@@ -124,9 +130,11 @@ def execute(args) -> int:
         )
         return 1
     endpoint = _endpoint(args.url)
+    if args.bearer:
+        print("The check sends the key as Authorization: Bearer.")
     all_ok = True
     for name, value in pairs:
-        case = asyncio.run(_probe(endpoint, value))
+        case = asyncio.run(_probe(endpoint, value, bearer=args.bearer))
         if case is None:
             print(f"The store answered the tool call with the key '{name}'.")
         else:

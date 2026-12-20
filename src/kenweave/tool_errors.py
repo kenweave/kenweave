@@ -16,6 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
 from pydantic import ValidationError
 
+from .errors import NOT_A_LABEL_OF_THE_KEY
 from .requester import raw_arguments
 
 # One invented constant for every example and every UUID text (plan, section 11).
@@ -289,7 +290,8 @@ def _with_not_found_hint(tool_name: str, result: CallToolResult) -> CallToolResu
     if not hint:
         return result
     message = str(error.get("message", ""))
-    if message.endswith(hint):
+    # A label name is no ID, so "Check the ID" would point the model the wrong way.
+    if message.endswith(hint) or NOT_A_LABEL_OF_THE_KEY in message:
         return result
     return _error("not_found", message + " " + hint)
 

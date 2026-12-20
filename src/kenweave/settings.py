@@ -17,23 +17,25 @@ logger = logging.getLogger("kenweave")
 _warned_old: set[str] = set()
 
 
-def setting(new_name: str, old_name: str) -> str | None:
+def setting(new_name: str, old_name: str | None = None) -> str | None:
     """Read one setting: the new name first, then the old name of this release.
 
     Without both names, None. When only the old name is set, the old value wins, and the
-    log gets a warning with the new name, never with a value.
+    log gets a warning with the new name, never with a value. A setting of the new
+    releases has no old name (the multi-user plan, step 2).
     """
     value = os.environ.get(new_name)
     if value is not None:
         return value
-    old_value = os.environ.get(old_name)
-    if old_value is not None:
-        if old_name not in _warned_old:
-            _warned_old.add(old_name)
-            logger.warning(
-                "The setting %s is a name of the old release. Use %s instead.",
-                old_name,
-                new_name,
-            )
-        return old_value
+    if old_name is not None:
+        old_value = os.environ.get(old_name)
+        if old_value is not None:
+            if old_name not in _warned_old:
+                _warned_old.add(old_name)
+                logger.warning(
+                    "The setting %s is a name of the old release. Use %s instead.",
+                    old_name,
+                    new_name,
+                )
+            return old_value
     return None

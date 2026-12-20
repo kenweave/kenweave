@@ -1,50 +1,32 @@
 {% extends "base.html" %}
+{# The page of one own key (the build of step 4). The web key of the user is #}
+{# read-only (step 2): the store manages it, and the commands of the CLI refuse #}
+{# the manual change. #}
 {% set k = key %}
+{% set can_change = not k.is_web_key %}
 {% block title %}Key: {{ k.name }}{% endblock %}
 {% block content %}
-<p><a href="/keys">All the keys</a></p>
+<p><a href="/keys">My keys</a></p>
 <h1><code>{{ k.name }}</code></h1>
-<p class="muted">The key of the store. The page shows no key value and no hash. A label and a person that the key of this page does not hold do not show.</p>
+<p class="muted">One of your keys. The page shows no key value and no hash. A label you cannot use does not show.</p>
+{% if k.is_web_key %}
+<p class="muted">The web key of your user. A session acts through it, it has no value, and the store manages it. You cannot change it here.</p>
+{% endif %}
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
-{% if not admin_writes %}<p class="muted">Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on.</p>{% endif %}
 <section class="card">
-  <h2>Role and kind</h2>
+  <h2>Kind</h2>
   <dl class="dl">
-    <dt>Role</dt><dd>{{ k.role }}</dd>
     <dt>Kind</dt><dd>{{ k.kind }}</dd>
   </dl>
-  {% if admin_writes %}
-  <div class="row">
-    <form method="post" action="/admin/keys/{{ k.name }}/role">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label for="role">Role</label>
-      <select class="select" id="role" name="role">
-        <option value="member"{% if k.role != "admin" %} selected{% endif %}>member</option>
-        {% if k.kind == "person" %}
-        <option value="admin"{% if k.role == "admin" %} selected{% endif %}>admin</option>
-        {% endif %}
-      </select>
-      <button class="btn btn-secondary">Set role</button>
-    </form>
-    <form method="post" action="/admin/keys/{{ k.name }}/kind">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label for="kind">Kind</label>
-      <select class="select" id="kind" name="kind">
-        <option value="agent"{% if k.kind == "agent" %} selected{% endif %}>agent</option>
-        <option value="person"{% if k.kind == "person" %} selected{% endif %}>person</option>
-      </select>
-      <button class="btn btn-secondary">Set kind</button>
-    </form>
-  </div>
-  {% endif %}
+  <p class="muted">An admin of the install changes the kind and the requester key of the key.</p>
 </section>
 <section class="card">
   <h2>Person</h2>
   {% if k.person %}<p dir="auto">{{ k.person }}</p>
-  {% elif k.person_hidden %}<p class="muted">A person is set, not visible to this key.</p>
+  {% elif k.person_hidden %}<p class="muted">A person is set, not visible to you now.</p>
   {% else %}<p class="muted">No person.</p>{% endif %}
-  {% if admin_writes %}
-  <form method="post" action="/admin/keys/{{ k.name }}/person">
+  {% if can_change %}
+  <form method="post" action="/keys/{{ k.name }}/person">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="person">Person</label>
     <select class="select" id="person" name="person_id">
@@ -56,6 +38,7 @@
       {% endif %}
       {% for p in people %}<option value="{{ p.id }}"{% if p.id == k.person_id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
     </select>
+    <p class="help">The list holds the persons you can see.</p>
     <button class="btn btn-secondary">Set person</button>
   </form>
   {% endif %}
@@ -63,10 +46,10 @@
 <section class="card">
   <h2>Labels</h2>
   {% if k.labels %}
-  {% if admin_writes %}
+  {% if can_change %}
   <div class="pill-row">
     {% for l in k.labels %}
-    <form method="post" action="/admin/keys/{{ k.name }}/revoke">
+    <form method="post" action="/keys/{{ k.name }}/revoke">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="label" value="{{ l }}">
       <span class="pill">{{ l }}</span>
@@ -78,48 +61,51 @@
   <p>{% for l in k.labels %}<span class="pill">{{ l }}</span> {% endfor %}</p>
   {% endif %}
   {% else %}<p class="muted">No labels that this key sees.</p>{% endif %}
-  {% if k.hidden_labels %}<p class="muted">The key holds more labels, not visible to this key.</p>{% endif %}
-  {% if admin_writes %}
+  {% if k.hidden_labels %}<p class="muted">The key holds more labels you cannot use now.</p>{% endif %}
+  {% if can_change %}
   {% if grantable %}
-  <form method="post" action="/admin/keys/{{ k.name }}/grant">
+  <form method="post" action="/keys/{{ k.name }}/grant">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="grant">Grant a label</label>
     <select class="select" id="grant" name="label">
       {% for l in grantable %}<option value="{{ l }}">{{ l }}</option>{% endfor %}
     </select>
+    <p class="help">The list holds the labels you can use and the key does not hold yet.</p>
     <button class="btn btn-secondary">Grant</button>
   </form>
   {% else %}<p class="muted">No label left to grant.</p>{% endif %}
   {% endif %}
 </section>
 <section class="card">
-  <h2>Requester proof</h2>
-  {% if k.public_key %}
-  <dl class="dl">
-    <dt>Public key</dt><dd><code>{{ k.public_key }}</code></dd>
-    {% if k.fingerprint %}<dt>Fingerprint</dt><dd><code>{{ k.fingerprint }}</code></dd>{% endif %}
-  </dl>
-  {% else %}<p class="muted">No public key. The key cannot sign the requester proof.</p>{% endif %}
-  {% if admin_writes %}
-  <form method="post" action="/admin/keys/{{ k.name }}/requester-key">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="public_key">Public key</label>
-    <input class="input" id="public_key" name="public_key" value="{{ k.public_key or '' }}" placeholder="the base64 of the raw key">
-    <p class="help">An empty value clears the key.</p>
-    <button class="btn btn-secondary">Set key</button>
-  </form>
-  {% endif %}
-</section>
-<section class="card">
-  <h2>Access</h2>
+  <h2>Access and options</h2>
   <dl class="dl">
     <dt>Access</dt><dd>{{ k.access }}</dd>
     <dt>Default label</dt>
-    <dd>{% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">not visible to this key</span>{% else %}-{% endif %}</dd>
+    <dd>{% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">a default label you cannot use now</span>{% else %}-{% endif %}</dd>
     <dt>Field groups</dt><dd>{{ k.fields | join(", ") or "-" }}</dd>
   </dl>
-  {% if admin_writes and not k.hidden_default %}
-  <form method="post" action="/admin/keys/{{ k.name }}/default">
+  {% if k.default_lost %}
+  {% if k.is_web_key %}
+  <p class="muted">The key lost its default label because a membership ended, and it is read-only until the store sets a new one. Make a private label with the command kenweave keys add_label; the store sets it as the new default label, gives write access back, and the marker clears.</p>
+  {% else %}
+  <p class="muted">The key lost its default label because a membership ended, and it is read-only until a new default label is set. Set a new default label below; the marker clears.</p>
+  {% endif %}
+  {% endif %}
+  {% if can_change %}
+  <form method="post" action="/keys/{{ k.name }}/options">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="access">Access</label>
+    <select class="select" id="access" name="access">
+      <option value="read"{% if k.access != "write" %} selected{% endif %}>read</option>
+      <option value="write"{% if k.access == "write" %} selected{% endif %}>write</option>
+    </select>
+    <label for="fields">Field groups</label>
+    <input class="input" id="fields" name="fields" value="{{ k.fields | join(', ') }}" placeholder="comma list, or all, or none">
+    <p class="help">An empty fields input keeps the groups of the key. A write key needs a default label.</p>
+    <button class="btn btn-secondary">Save access and fields</button>
+  </form>
+  {% if not k.hidden_default %}
+  <form method="post" action="/keys/{{ k.name }}/default">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="default_label">Default label</label>
     <select class="select" id="default_label" name="label">
@@ -128,16 +114,40 @@
     </select>
     <button class="btn btn-secondary">Set default label</button>
   </form>
-  {% elif admin_writes %}<p class="muted">The default label is not visible to this key. Change it with the command of the CLI.</p>{% endif %}
+  {% else %}<p class="muted">The default label is not visible to you now. Revoke or grant a label first, then set the default label.</p>{% endif %}
+  {% endif %}
+</section>
+<section class="card">
+  <h2>New value</h2>
+  <p class="muted">A new value replaces the old one, and the old value fails at once. The name, the labels, the default label, the field groups, the person and the requester key stay. A new value also clears the mark of a disable by an admin: the key stays disabled, and you enable it after.</p>
+  {% if can_change %}
+  <form method="post" action="/keys/{{ k.name }}/rotate">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="rotate_password">Password</label>
+    <input class="input" id="rotate_password" type="password" name="password" autocomplete="current-password">
+    <p class="help">The form asks the password again, as the form that makes a key does. A wrong answer counts toward the lock.</p>
+    <button class="btn btn-secondary">New value</button>
+  </form>
+  {% endif %}
 </section>
 <section class="card">
   <h2>State</h2>
-  <p>The key is {{ "active" if k.active else "disabled" }}.</p>
-  {% if admin_writes %}
-  <form method="post" action="/admin/keys/{{ k.name }}/{{ 'disable' if k.active else 'enable' }}" class="inline">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="btn {{ 'btn-danger' if k.active else 'btn-secondary' }}">{{ "Disable" if k.active else "Enable" }}</button>
-  </form>
+  <p>The key is {{ "active" if k.active else "disabled" }}. A disabled key fails at once.</p>
+  {% if k.disabled_by_admin %}
+  <p class="alert alert-error">An admin of the install disabled this key. The old value stays dead. Make a new value above, or ask an admin of the install to enable the key.</p>
+  {% endif %}
+  {% if can_change %}
+    {% if k.active %}
+    <form method="post" action="/keys/{{ k.name }}/disable" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-danger">Disable</button>
+    </form>
+    {% elif not k.disabled_by_admin %}
+    <form method="post" action="/keys/{{ k.name }}/enable" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-secondary">Enable</button>
+    </form>
+    {% endif %}
   {% endif %}
 </section>
 {% endblock %}

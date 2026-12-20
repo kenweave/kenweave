@@ -8,13 +8,16 @@ It works in the order of install.sh:
   mode 600 (the database password and, after phase 2, the key of the web app). It
   needs no database.
 - Phase 2 runs after the database answers: it connects with the parts of the
-  connection (never a URL), runs the migrations, makes the key of the web app
-  (the role `admin`, the kind `person`) and an agent key for each bot of
-  `--bots` (the default both: family and network), with the label of the bot
-  (family, work). It writes `keys.txt` with the mode 600 and puts the web
-  app key into `.env.secrets`.
+  connection (never a URL), runs the migrations, makes the first user with the
+  role `admin` (the multi-user plan, step 1) with its hidden web key (step 2),
+  and makes an agent key for each bot of `--bots` (the default both: family and
+  network), with the label of the bot (family, work). Each key belongs to the
+  first user. It writes `keys.txt` with the mode 600 and prints a one-time link
+  to set the password of the first user (part 3), in place of the web key of
+  today.
 
-It prints the path of `keys.txt`, never a key value, and no key value goes to the log.
+It prints the path of `keys.txt`, never a key value, and no key value goes to the
+log. The one-time link prints one time: it is the secret of the first password.
 On a store with data it refuses to run. With `--force` it may make new keys, but it
 never deletes or changes data.
 
@@ -32,10 +35,11 @@ from pathlib import Path
 import psycopg
 from psycopg.rows import dict_row
 
-from . import keys
+from . import keys, login, users
 from .db import parts_to_conninfo
 from .errors import StoreError
 from .migrate import migrate
+from .settings import setting
 
 # The user and the database name of the install. They are fixed, because the Compose
 # file of the install and the .env of phase 1 use them. The host and the port are the
@@ -185,7 +189,7 @@ def phase_one(args) -> int:
         "# The secrets of this Kenweave install, made by `kenweave init`.",
         "# The database password, under the two names that read it: the db container",
         "# reads POSTGRES_USER and POSTGRES_PASSWORD, the store reads KENWEAVE_DB_USER",
-        "# and KENWEAVE_DB_PASSWORD. After phase 2, the key of the web app is here.",
+        "# and KENWEAVE_DB_PASSWORD.",
         "POSTGRES_USER=" + DB_USER,
         # Split, so that the line of the file reads like every other env line.
         "POSTGRES_PASSWORD" + "=" + db_password,
@@ -246,61 +250,86 @@ def _write_no_db_files(folder: Path, env_path: Path, secrets_path: Path) -> int:
     return 0
 
 
+def _first_user(conn: psycopg.Connection, owner: str) -> str:
+    """The first user of the install, made before the first keys (multi-user plan,
+    step 1). The login is the owner name in lower case, and the role is `admin`.
+
+    The user adopts each label without a `label_access` row, as a private label
+    (users.add_user): a store with labels but no keys gets no user in the backfill of
+    migration 0030. A store that has users already (a migrated store, or a run with
+    --force) uses its one user. Several users refuse the run: `init` names no user
+    option, and the error names the fix.
+    """
+    rows = conn.execute("SELECT id FROM users").fetchall()
+    if len(rows) == 1:
+        return str(rows[0]["id"])
+    if len(rows) > 1:
+        raise StoreError(
+            "invalid_input",
+            "The store has more than one user. The command `kenweave init` names no user"
+            " option. Make the keys with `kenweave keys add --user <login>`.",
+        )
+    return users.add_user(conn, owner, full_name=owner, role="admin")
+
+
 def _make_first_keys(
-    conn: psycopg.Connection, owner: str, bots: list[str]
+    conn: psycopg.Connection, bots: list[str], user_id: str
 ) -> tuple[dict[str, str], list[str]]:
-    """The label and the key of each bot, and the key of the web app. The web app
-    gets every label that init made, and its default label is family when family is
-    in the bots, else work. A row that already exists is unchanged, so a run with
-    --force may make new keys and never deletes or changes data. Return the keys
-    that this run made, and the notes for the output."""
+    """The label and the key of each bot. The web key of the user comes with
+    users.add_user (step 2). _sync_web_key gives it the labels and the default
+    label of the install. Each key belongs to the first user (migration 0030). A
+    row that already exists is unchanged, so a run with --force may make new keys
+    and never deletes or changes data. Return the keys that this run made, and the
+    notes for the output."""
     created: dict[str, str] = {}
     notes: list[str] = []
-    labels: list[str] = []
     for bot in bots:
         label = BOT_LABEL[bot]
-        if keys._label_id(conn, label) is None:
-            keys.add_label(conn, label)
+        if keys._label_id(conn, label, user_id) is None:
+            keys.add_label(conn, label, user_id)
             notes.append(f"Label '{label}' made.")
         else:
             notes.append(f"Label '{label}' exists. It is unchanged.")
-        labels.append(label)
-    if conn.execute("SELECT 1 FROM keys WHERE name = %s", (owner,)).fetchone():
-        notes.append(f"Key '{owner}' exists. It is unchanged; its value is not shown.")
-    else:
-        # The key of the web app: the role admin, the kind person, write access to
-        # the labels the install made, and the default label for the new records.
-        created[owner] = keys.add_key(
-            conn, owner, "write", labels, ["all"], labels[0], "admin", "person"
-        )
-        notes.append(f"Key '{owner}' made: the key of the web app.")
     for bot in bots:
         name, label = BOT_KEY[bot], BOT_LABEL[bot]
         if conn.execute("SELECT 1 FROM keys WHERE name = %s", (name,)).fetchone():
             notes.append(f"Key '{name}' exists. It is unchanged; its value is not shown.")
         else:
             # The key of the bot: the kind agent, write access to the label of the bot.
+            # A key of the kind agent gets the role member in its scope, whatever the
+            # role of the user is (multi-user plan, part 1).
             created[name] = keys.add_key(
-                conn, name, "write", [label], ["all"], label, "member", "agent"
+                conn, name, "write", [label], ["all"], label, "agent", user_id
             )
             notes.append(f"Key '{name}' made: the key of the {bot} bot.")
     return created, notes
 
 
-def _set_env_value(path: Path, name: str, value: str) -> None:
-    """Replace one line of the env file, or add it. The file keeps the mode 600."""
-    lines = path.read_text().splitlines() if path.exists() else []
-    out: list[str] = []
-    found = False
-    for line in lines:
-        if line.strip().startswith(name + "="):
-            out.append(f"{name}={value}")
-            found = True
-        else:
-            out.append(line)
-    if not found:
-        out.append(f"{name}={value}")
-    _write_600(path, "\n".join(out) + "\n")
+def _sync_web_key(conn: psycopg.Connection, user_id: str, bots: list[str]) -> None:
+    """The web key of the first user gets write access and the default label of
+    the install: family when family is in the bots, else work (the rule of the
+    old web app key).
+
+    The labels came with keys.add_label (step 2): each label that a user makes
+    goes to the web key of that user in the same transaction. A web key of a user
+    without a label stays read (2026-12-15). The install gives the first
+    user the labels of the bots, so it gets write access.
+    """
+    row = conn.execute(
+        "SELECT k.id, (SELECT count(*) FROM key_labels kl WHERE kl.key_id = k.id) AS n"
+        " FROM keys k WHERE k.user_id = %s AND k.is_web_key",
+        (user_id,),
+    ).fetchone()
+    if row is None or row["n"] == 0:
+        return
+    default = "family" if "family" in bots else "work"
+    conn.execute(
+        "UPDATE keys SET access = 'write', default_label_id = ("
+        " SELECT kl.label_id FROM key_labels kl JOIN entities e ON e.id = kl.label_id"
+        " WHERE kl.key_id = keys.id AND e.display_name = %s LIMIT 1)"
+        " WHERE id = %s",
+        (default, row["id"]),
+    )
 
 
 def _no_db_connection_error(exc: Exception, host: str, port: str, dbname: str, user: str) -> str:
@@ -437,7 +466,7 @@ def phase_two(args) -> int:
         parts["password"] = password
     conninfo = parts_to_conninfo(parts)
 
-    owner = _choice(args.owner_name, DEFAULT_OWNER, "Name of the key for the web app", args.yes)
+    owner = _choice(args.owner_name, DEFAULT_OWNER, "Login name of the first user", args.yes)
     try:
         bots = _bots_choice(args)
     except StoreError as exc:
@@ -463,7 +492,14 @@ def phase_two(args) -> int:
                     "deletes or changes data."
                 )
                 return 1
-            created, notes = _make_first_keys(conn, owner, bots)
+            # The first user comes before the first keys (multi-user plan, step 1).
+            # The user gets a hidden web key with users.add_user (step 2).
+            user_id = _first_user(conn, owner)
+            created, notes = _make_first_keys(conn, bots, user_id)
+            _sync_web_key(conn, user_id, bots)
+            # The one-time link of the first user, in place of the web key of
+            # today (part 3): the user sets the password with it.
+            link_token = login.make_link(conn, user_id, login.utc_now())
     except StoreError as exc:
         fail(exc.message)
         return 1
@@ -490,19 +526,21 @@ def phase_two(args) -> int:
         )
         body = "".join(f"{name}  {value}\n" for name, value in created.items())
         _append_600(keys_path, header + body)
-    if owner in created:
-        _set_env_value(secrets_path, "KENWEAVE_UI_KEY", created[owner])
-        notes.append(f"Updated {secrets_path}: the web app uses the key '{owner}'.")
-    elif "KENWEAVE_UI_KEY" not in secret_values:
-        print(
-            f"Warning: the web app has no key in {secrets_path}. The key '{owner}' already "
-            "exists, and its value is not shown. Make a new key with `kenweave keys add` "
-            "and put it in KENWEAVE_UI_KEY.",
-            file=sys.stderr,
-        )
     for note in notes:
         print(note)
     if created:
         print(f"The keys of this run are in {folder / 'keys.txt'} with the mode 600.")
+    # The one-time link of the first user (part 3). The link prints one time: it
+    # is the secret of the first password, and the store sends no mail.
+    base = setting("KENWEAVE_WEB_URL")
+    if base:
+        print(f"One-time link for the first user: {base.rstrip('/')}/link/{link_token}")
+    else:
+        print(f"One-time link for the first user: /link/{link_token}")
+        print(
+            "Set KENWEAVE_WEB_URL to the public address of the web app to print the full link.",
+            file=sys.stderr,
+        )
+    print("The link works one time and ends after 24 hours.")
     print("Phase 2 is done.")
     return 0

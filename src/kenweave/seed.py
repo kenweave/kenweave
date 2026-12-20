@@ -10,7 +10,7 @@ import psycopg
 import psycopg.rows
 from psycopg.types.json import Jsonb
 
-from . import service
+from . import login, service, users
 from .db import database_conninfo
 from .scope import FIELD_GROUPS, hash_key
 from .settings import setting
@@ -25,6 +25,10 @@ DEV_KEYS = {
     # The web app of the local run. It sees everything except the test label of the tests.
     "ui": "dev-key-ui",
 }
+
+# The dev password of the seed user (step 2): the tests and the local run log in
+# with it, through the real login route. The seed is for development only.
+DEV_PASSWORD = "dev-seed-password"
 
 D = dt.date
 
@@ -68,13 +72,32 @@ def _entity(conn, type_, name=None, gender=None, birthday=None, props=None) -> s
 
 
 def _label_term(conn, code: str) -> None:
-    """Add the label term that names the label of the same name (the plan, section 10)."""
+    """Add the label term that names the label of the same name (the plan, section 10).
+
+    The term links to the label by ID (vocabulary_label_terms, migration 0032): the
+    visibility of a label term follows the link, not the name (the review of PR 169,
+    bug 1). The lookup takes the exact name: no label, or more than one label with
+    the name, is an error, and the link never goes to the first match. The link goes
+    in with ON CONFLICT DO NOTHING, so a second seed load does not fail.
+    """
+    labels = conn.execute(
+        "SELECT id FROM entities WHERE type = 'label' AND display_name = %s", (code,)
+    ).fetchall()
+    if len(labels) != 1:
+        raise RuntimeError(
+            f"The seed needs one label '{code}' for its label term; it found {len(labels)}."
+        )
     sid = conn.execute("SELECT id FROM vocabulary_schemes WHERE code = 'label'").fetchone()["id"]
     row = conn.execute(
         "INSERT INTO vocabulary_terms (scheme_id, code, definition) VALUES (%s, %s, %s)"
         " RETURNING id",
         (sid, code, f"The label '{code}' of the dev install."),
     ).fetchone()
+    conn.execute(
+        "INSERT INTO vocabulary_label_terms (term_id, label_id) VALUES (%s, %s)"
+        " ON CONFLICT DO NOTHING",
+        (row["id"], str(labels[0]["id"])),
+    )
     conn.execute(
         "INSERT INTO vocabulary_term_labels (term_id, language, label, kind)"
         " VALUES (%s, 'en', %s, 'preferred')",
@@ -87,6 +110,21 @@ def load(conn: psycopg.Connection) -> dict[str, str]:
     ids: dict[str, str] = {}
     for label in ("family", "daycare", "leak-test", "work"):
         ids[f"label:{label}"] = _entity(conn, "label", label)
+    # The user of the install (migration 0030): every key belongs to it, and every
+    # label is a private label of it. The login is a role, not a name of the live
+    # install. A fresh database runs the migrations before the seed, so the backfill
+    # of 0030 saw no keys and made no user; the seed makes the user and the label
+    # rows itself.
+    row = conn.execute(
+        "INSERT INTO users (login_name, full_name, role)"
+        " VALUES ('owner', 'Owner', 'admin') RETURNING id"
+    ).fetchone()
+    ids["user:owner"] = str(row["id"])
+    conn.execute(
+        "INSERT INTO label_access (label_id, kind, owner_id)"
+        " SELECT id, 'private', %s FROM entities WHERE type = 'label'",
+        (ids["user:owner"],),
+    )
     # The label terms of the dev labels (the plan, section 10). A real install adds
     # them on the Vocabulary page, one per label.
     for code in ("family", "daycare", "work"):
@@ -299,20 +337,23 @@ def load(conn: psycopg.Connection) -> dict[str, str]:
     # not the family reads no code.
     note("note_code", "The entry code for De Regenboog is 4417.", D(2026, 10, 15), ["kindergarten"])
 
-    # Keys. The web key of the install is the key of a person: it holds the role admin,
-    # and a key of the kind agent can never have it (the key-kind plan, part 1).
-    def key(name, access, labels, fields, default=None, role="member", kind="agent"):
+    # Keys. The web key of the install is the key of a person: the user of the
+    # install holds the role admin, and a key of the kind agent never opens an admin
+    # page (the key-kind plan, part 1; migration 0030). Every key belongs to the
+    # user of the install. The column keys.role takes its default `member`, as the
+    # backfill of migration 0030 gives it (step 1, D): the code does not read it.
+    def key(name, access, labels, fields, default=None, kind="agent"):
         row = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, kind, default_label_id, fields)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            "INSERT INTO keys (name, key_hash, access, kind, default_label_id, fields,"
+            " user_id) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (
                 name,
                 hash_key(DEV_KEYS[name]),
                 access,
-                role,
                 kind,
                 ids.get(f"label:{default}"),
                 sorted(fields),
+                ids["user:owner"],
             ),
         ).fetchone()
         ids[f"key:{name}"] = str(row["id"])
@@ -325,9 +366,17 @@ def load(conn: psycopg.Connection) -> dict[str, str]:
     key("family-bot", "write", ["family", "daycare"], FIELD_GROUPS, "family")
     key("cos-bot", "read", ["family"], {"relations", "notes"})
     key("reader", "read", ["daycare"], set())
-    key("ui", "write", ["family", "daycare"], FIELD_GROUPS, "family", role="admin", kind="person")
+    key("ui", "write", ["family", "daycare"], FIELD_GROUPS, "family", kind="person")
     key("leak", "write", ["leak-test"], {"relations", "gender"}, "leak-test")
     key("network-bot", "write", ["work"], FIELD_GROUPS, "work")
+    # The web key of the user (step 2): a session acts through it. It copies from
+    # the oldest person key (`ui`), so the web app sees what it sees today.
+    users.make_web_key(conn, ids["user:owner"])
+    # The dev password of the user, for the tests and the local run (step 2).
+    conn.execute(
+        "UPDATE users SET password_hash = %s WHERE id = %s",
+        (login.hash_password(DEV_PASSWORD), ids["user:owner"]),
+    )
     return ids
 
 

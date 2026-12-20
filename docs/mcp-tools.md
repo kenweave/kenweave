@@ -56,7 +56,7 @@ Search notes by text, person, place and date. Return the newest notes first. A k
 
 ### `vocabulary_list`
 
-Give the word lists of the store. A call without a scheme lists the schemes (place categories, roles, labels, relation names, qualifiers and suggestion types). A call with a scheme gives the scheme and its words, each with a code and its meaning. The other tools use the codes (see the [schema](#vocabulary_list-1)).
+Give the word lists of the store. A call without a scheme lists the schemes (place categories, roles, labels, relation names, qualifiers, source kinds and suggestion types). A call with a scheme gives the scheme and its words, each with a code and its meaning. The other tools use the codes (see the [schema](#vocabulary_list-1)).
 
 A key reads the `label` scheme only through the labels it holds (see [scopes.md](scopes.md#the-label-scheme)).
 
@@ -87,6 +87,8 @@ Keep an event with the date, the place and the people. See the [schema](#add_eve
 Keep a note with the date, the source and the exact text. Link it to people, places and events. The optional `audience` is the label of the note. The label must be a label the key holds. The call can give a `source` for the note.
 
 The call can give a `due` (v0.40.0, the follow-up plan): the note becomes a follow-up, and the store lists it in the due list. The call can give a `closes`, the ID of a follow-up: the note closes the follow-up. A call that gives both `closes` and a new `due` moves the follow-up to the new date.
+
+The call can change the text of a note (the open question of 2026-12-18, option C). Give `note_id` with the new `text`: the date, the due date, the audience, the source, the links and the author stay. The tools change only a note that the same key wrote. A note of another key gives `forbidden`, and the text sends the user to the web app. The web app keeps the wide rule. See the [schema](#add_note-1).
 
 If a person in the note is new, the tool can make the person, also without a full name. The tool returns what it saved, so the bot can show it to the user.
 
@@ -189,7 +191,7 @@ Input. At least one of `query`, `at`, `needs_lookup`, `label`, `skill`, `locatio
 | `query` | string | Part of a name, nickname or alias. Fuzzy. Send the word of the user, in any language. Do not translate it. |
 | `at` | `{entity_id, role?}` | People linked to a place, an event or a project. `role` filters on the role. The search finds only the current members, with the definition in [data-model.md](data-model.md#the-definition-of-current). Get the `entity_id` of a place with `find_place` first. |
 | `needs_lookup` | boolean, default `false` | Keep only the people that need a web search: no `enrichment`, or a `checked_at` older than six months before the day of the store. Never a person with a birthday less than 18 years before the day of the store. A person without a birthday stays. Needs the `label` input, else the call fails with `invalid_input`. |
-| `label` | string | The name of a label the key holds, as for the note audience of `add_note`. Keep only the people with that label. A name the key does not hold gives `not_found`. |
+| `label` | string or list of strings | The name of a label the key holds, as for the note audience of `add_note`. Keep only the people with one of the labels. A person matches when it has one of the labels, and the answer is one list with each person once. A name the key does not hold gives `not_found`. The text shows the list form with two labels the key holds, and it is the same for a hidden label and an unknown name. An empty list gives `invalid_input`. |
 | `skill` | string | Keep only the people with a skill that has the text in it, without case and accents. A part of an item of the `skills` list is enough. |
 | `location` | string | Keep only the people whose city or country matches. The city, or a country name or a code, as `Israel` or `IL`. A name that is neither a city nor a country finds nothing. |
 | `birthdays_within` | integer, 0 to 60 | Days from the day of the store. 0 is today only. The list holds the people with a birthday from today until today plus the days, in date order. It leaves out a person who died, in all three forms of `died`. It fails with `query`, `at`, `needs_lookup`, `skill` or `location`. |
@@ -202,6 +204,26 @@ Output: `{items: [{person: EntityRef, score?, matched_on?}], count}`. An `Entity
 A filter call without a `query` writes no row to the miss log, as every other call without a text query. The filters combine: `query` finds a name among the people that pass the filter, and `at`, `label`, `skill` and `location` intersect with it.
 
 How the score works (phase 1): the search ignores case and accents. A name scores 1.0 for an exact match, 0.9 if each query word is the start of a name word (in any order), up to 0.85 if each query word is close to a name word (a typo), the trigram similarity of the whole name, and 0.6 if the name contains the query. The description of a person with no name scores 0.5. A search with a `query` and no result goes to the miss log.
+
+Example, one call with two labels. A person with both labels shows once:
+
+```json
+{"tool": "find_person", "arguments": {"label": ["family", "daycare"]}}
+```
+
+Example, a list with `birthdays_within`. The birthday task of the family bot asks for the coming birthdays of two labels in one call:
+
+```json
+{"tool": "find_person", "arguments": {"birthdays_within": 7, "label": ["family", "daycare"]}}
+```
+
+Example, two `work` labels (the multi-user plan, step 3). Two users each hold a private `work` label, and the bot of each user calls:
+
+```json
+{"tool": "find_person", "arguments": {"label": "work"}}
+```
+
+Each call resolves `work` inside the labels that the key holds, and gives only the people of the own `work` label of the user of that key. The two labels are two different labels, and one key never holds both: the store refuses a second label of one name for one user (the name rule in [scopes.md](scopes.md#private-and-shared-labels)). A name that the key does not hold gives `not_found`, the same as an unknown name.
 
 ### `get_person`
 
@@ -276,7 +298,7 @@ Output: `{created, relation: {id, subject, predicate, object, qualifier, role, s
 
 ### `add_note`
 
-Input: `text`. Optional: `date` (default: today), `source_id`, `linked_ids`, `new_people`, `audience`, `source`, `due` and `closes` (v0.40.0, the follow-up plan). A new person is `{name?, description?, gender?}` and needs a name or a description. `audience` is the name of a label the key holds, case-insensitive. `source` is the object `{kind, url?, purpose?}` (v0.26.0, the GDPR plan), the source of the note text. `due` is a date `YYYY-MM-DD`: the note becomes a follow-up. `closes` is the ID of a note with a due date: the note closes it.
+Input: `text`. Optional: `note_id`, `date` (default: today), `source_id`, `linked_ids`, `new_people`, `audience`, `source`, `due` and `closes` (v0.40.0, the follow-up plan). A new person is `{name?, description?, gender?}` and needs a name or a description. `audience` is the name of a label the key holds, case-insensitive. `source` is the object `{kind, url?, purpose?}` (v0.26.0, the GDPR plan), the source of the note text. `due` is a date `YYYY-MM-DD`: the note becomes a follow-up. `closes` is the ID of a note with a due date: the note closes it. `note_id` is the ID of a note the call may change: the text edit rules below.
 
 The note gets the default label of the key, or the label of the `audience` if the call gives one. Each new person gets the default label of the key. The note links to `linked_ids` and to the new people. The key needs write access. All IDs must be visible to the key.
 
@@ -292,6 +314,19 @@ The follow-up rules (v0.40.0, the follow-up plan):
 - A call that gives `closes` and a new `due` moves the follow-up: the old note closes, and the new note is open with the copied links and the new due date, in one transaction.
 - A note with a due date is not a contact: it does not move `last_contact`. The closing note with the person as source moves it, as each other note.
 - While an erasure request is open for a person the follow-up links, the store refuses the call with `forbidden`, as each other write about the person.
+
+The text edit rules (the open question of 2026-12-18, option C):
+
+- `note_id` is the ID of a note, and `text` holds the new text. The call changes the text of that note. A change changes only the text: the date, the due date, the audience, the source, the links and the author stay.
+- The key needs write access and the field group `notes`. A note the key cannot see gives `not_found`, the same text as an unknown ID (the leak rule).
+- The tools change only a note that the same key wrote (`entities.created_by`). A note of another key gives `forbidden`, and the text sends the user to the web app. This is no leak: the key already sees the note. The web app keeps the wide rule: each key with write access that sees the note may change the text.
+- The text follows the checks of a new note. The store strips it, and an empty text gives `invalid_input`. A repeat call with the same text changes nothing and writes no audit row.
+- Another write input with `note_id`, for example `date` or `audience`, gives `invalid_input`, and the message names the input.
+- While an erasure request is open for a person the note links, the store refuses the call with `forbidden`. The rule is the same as for each other write about the person. The people of a note the key cannot see do not reach the check (the leak rule).
+- One audit row for each change, with the old and the new text. The tool path writes the tool `add_note` with the action `update`. The web route writes `update_note`.
+- The answer of a change holds the note and an empty `created_people` list: a change writes no new person.
+
+Example: the case of 2026-12-18. The network bot wrote a note with "March 2025" for "last March", and the right year was 2026. The call `{"text": "Met Jan in March 2025 at the Fit Gym.", "linked_ids": ["<Jan>"], "audience": "work"}` saves the note. The bot gets the ID of the note from the answer of `add_note`, from `search_notes` or from `get_person`. It calls `{"note_id": "<the ID>", "text": "Met Jan in March 2026 at the Fit Gym."}`. The store changes the text, and the date, the audience and the source stay. The audit row holds the old and the new text. The bot does not add a second note for the correction.
 
 Example: the bot promises to send Jan the slides of a talk. The call is `{"text": "Send Jan the slides.", "linked_ids": ["<Jan>"], "due": "2026-12-10", "audience": "work"}`. Jan does not answer, and the bot moves the follow-up with `{"text": "Jan did not answer. I check again.", "closes": "<the ID>", "due": "2026-12-13"}`: the store closes the old note, and the new note is open with the link to Jan and the new date. When the bot sends the slides, it calls `{"text": "Sent the slides.", "closes": "<the ID>"}`: the note closes the follow-up.
 
@@ -546,9 +581,9 @@ Output: `{created, suggestion: {id, type, text, status, linked}}`. `linked` hold
 
 Input: `scheme` and `language`, both optional. Without a scheme, the answer lists the schemes. With a scheme code, the answer holds the scheme and its active terms. With `language` (a language code, for example `nl`), the labels and the alternatives of the other languages go out.
 
-Output without a scheme: `{schemes: [{code, label, definition, term_count}]}`. The schemes are `place_category`, `role`, `label`, `relation_predicate`, `relation_qualifier` and `suggestion_type`. `term_count` is the number of terms the key sees.
+Output without a scheme: `{schemes: [{code, label, definition, term_count}]}`. The schemes are `place_category`, `role`, `label`, `relation_predicate`, `relation_qualifier`, `source_kind` and `suggestion_type`. `term_count` is the number of terms the key sees.
 
-Output with a scheme: `{scheme: {code, label, definition}, terms: [{code, label, definition, labels, alternatives, broader}]}`. `label` is the English preferred label, the code when the store has no other. `labels` maps a language to its preferred label, and `alternatives` maps a language to the list of its alternative labels. `broader` is the code of the broader term, or `null`. The term holds no `id`, no `sort_order` and no `is_active` (v0.21.0): the answer is for the tools, and the web page reads the table directly.
+Output with a scheme: `{scheme: {code, label, definition}, terms: [{code, label, definition, labels, alternatives, broader}]}`. `label` is the English preferred label, the code when the store has no other. The four terms of the scheme `source_kind` have an English preferred label since migration 0035. `from_person` is "told by the person", `web` is "from the web", `other_person` is "told by another person" and `import` is "from an import". `labels` maps a language to its preferred label, and `alternatives` maps a language to the list of its alternative labels. `broader` is the code of the broader term, or `null`. The term holds no `id`, no `sort_order` and no `is_active` (v0.21.0): the answer is for the tools, and the web page reads the table directly.
 
 - The call needs no field group and works for a read-only key.
 - A key sees a term of the `label` scheme only if it holds the label that the term names (see [scopes.md](scopes.md#the-label-scheme)). The list and the count hold no other term.

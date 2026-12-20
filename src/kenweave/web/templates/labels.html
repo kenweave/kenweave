@@ -1,19 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Labels{% endblock %}
+{% block title %}My labels{% endblock %}
 {% block content %}
-<h1>Labels</h1>
-<p class="muted">The labels that the key of this page holds, with the count of its visible entities. A click on a label lists its entities.</p>
+<h1>My labels</h1>
+{% include "help/fold.html" %}
+<p class="muted">The labels that the key of this page holds, with the count of its visible entities and the kind of each. A shared label shows the role of the user. A click on a label lists its entities.</p>
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 <table class="table table-compact">
-  <tr><th>Label</th><th>Entities</th></tr>
+  <tr><th>Label</th><th>Entities</th><th>Kind</th></tr>
   {% for l in labels %}
   <tr>
     <td dir="auto"><a href="/labels/{{ l.id }}">{{ l.name }}</a></td>
     <td>{{ l.n }}</td>
+    <td>{{ l.kind }}{% if l.kind == "shared" and l.role %} <span class="muted">({{ l.role }})</span>{% endif %}</td>
   </tr>
   {% endfor %}
 </table>
-{% if admin_writes %}
+{% if scope and scope.role == "admin" and scope.can_write and admin_writes %}
+{# The form stays for an admin of the install with write access (the answer 1 #}
+{# of the menus build of 2026-12-16): the same rule as the _write_gate of the #}
+{# POST /admin/labels. A member must not see a form that fails. #}
 <h2>Make a label</h2>
 <form method="post" action="/admin/labels">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -72,3 +72,29 @@ def test_export_has_no_instance_names():
         "the export (every file of every path in kenweave-paths.txt) holds a name of the "
         "live install (rule of 2026-12-02):\n" + "\n".join(hits)
     )
+
+
+def test_src_and_migrations_hold_no_write_mask():
+    # The harness write path masks a secret-like value with three asterisks. A
+    # masked value in src/ or migrations/ is a bug: the real value is gone, and
+    # the code or the migration no longer does what it says. The tests may hold
+    # the mask on purpose (a fixture built from MASK), so only src/ and
+    # migrations/ are checked. The needle is built from parts, so this file does
+    # not carry the literal it looks for.
+    mask = "*" * 3
+    bad = []
+    for base in ("src", "migrations"):
+        for path in (ROOT / base).rglob("*"):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue  # A binary file (an image, a font) has no words.
+            if mask in text:
+                bad.append(path.relative_to(ROOT).as_posix())
+    assert not bad, (
+        "src/ or migrations/ hold the write mask (three asterisks): the harness "
+        "masked a value and the real value is gone. Restore it through the "
+        "terminal:\n" + "\n".join(bad)
+    )

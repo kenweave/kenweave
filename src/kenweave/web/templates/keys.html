@@ -1,40 +1,76 @@
 {% extends "base.html" %}
-{% block title %}Keys{% endblock %}
+{# The page My keys (the build of step 4): every user sees the own keys, and an #}
+{# admin of the install sees the keys of the other users in a separate list. #}
+{% block title %}My keys{% endblock %}
 {% block content %}
-<h1>Keys</h1>
-<p class="muted">The keys of the store. The page shows no key value and no hash. A label that the key of this page does not hold does not show. A new key shows its value one time only. A click on a name opens the page of the key.</p>
+<h1>My keys</h1>
+{% include "help/fold.html" %}
+<p class="muted">The keys of your user. The page shows no key value and no hash. A new key shows its value one time only. A click on a name opens the page of the key.</p>
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 {% if new_key %}
 <p class="alert alert-success">Key '{{ new_key.name }}' made. Copy it now. The store cannot show it again.</p>
 <p><code>{{ new_key.value }}</code></p>
+<h2>Example of the client settings</h2>
+<p class="muted">Put the key in the headers of your MCP client. The store speaks streamable HTTP.</p>
+<pre><code>{
+  "mcpServers": {
+    "kenweave": {
+      "type": "http",
+      "url": "{{ (mcp_url.rstrip('/') ~ '/mcp') if mcp_url else 'https://your-install.example/mcp' }}",
+      "headers": {
+        "X-Kenweave-Key": "{{ new_key.value }}"
+      }
+    }
+  }
+}</code></pre>
+{% if not mcp_url %}<p class="help">The placeholder shows the address of your install. The setting KENWEAVE_MCP_URL fills it: it holds the base URL of the store, and the endpoint /mcp follows it.</p>{% endif %}
+{% if mcp_bearer %}
+<p class="muted">A cloud client can send the key as Bearer. The store refuses a request with two keys. Send the key in one header only.</p>
+<pre><code>{
+  "mcpServers": {
+    "kenweave": {
+      "type": "http",
+      "url": "{{ (mcp_url.rstrip('/') ~ '/mcp') if mcp_url else 'https://your-install.example/mcp' }}",
+      "headers": {
+        "Authorization": "Bearer {{ new_key.value }}"
+      }
+    }
+  }
+}</code></pre>
 {% endif %}
-{% if not admin_writes %}<p class="muted">Writes are off. Set KENWEAVE_UI_ADMIN_WRITES=1 in the install to turn them on.</p>{% endif %}
+{% endif %}
+{% if keys %}
 <div class="table-wrap">
 <table class="table table-compact">
-  <tr><th>Name</th><th>Access</th><th>Role</th><th>Kind</th><th>State</th><th>Person</th><th>Labels</th><th>Default label</th></tr>
+  <tr><th>Name</th><th>Access</th><th>Kind</th><th>State</th><th>Labels</th><th>Default label</th><th>Field groups</th></tr>
   {% for k in keys %}
   <tr>
     <td><a href="/keys/{{ k.name }}"><code>{{ k.name }}</code></a></td>
     <td>{{ k.access }}</td>
-    <td>{{ k.role }}</td>
     <td>{{ k.kind }}</td>
     <td>{{ "active" if k.active else "disabled" }}</td>
     <td>
-      {% if k.person %}{{ k.person }}{% elif k.person_hidden %}<span class="muted">a person is set, not visible to this key</span>{% else %}-{% endif %}
+      {{ k.labels | join(", ") or "-" }}{% if k.hidden_labels %} <span class="muted">the key holds more labels you cannot use now</span>{% endif %}
     </td>
     <td>
-      {{ k.labels | join(", ") or "-" }}{% if k.hidden_labels %} <span class="muted">labels not visible to this key</span>{% endif %}
+      {% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">a default label you cannot use now</span>{% else %}-{% endif %}
+      {% if k.default_lost %} <span class="muted">lost: read-only until a new default label</span>{% endif %}
     </td>
-    <td>
-      {% if k.default_label %}{{ k.default_label }}{% elif k.hidden_default %}<span class="muted">not visible to this key</span>{% else %}-{% endif %}
-    </td>
+    <td>{{ k.fields | join(", ") or "-" }}</td>
   </tr>
   {% endfor %}
 </table>
 </div>
-{% if admin_writes %}
-<h2>Make a key</h2>
-<form method="post" action="/admin/keys">
+{% else %}
+{# The empty state (step 2 of the help plan): the action is the anchor to the #}
+{# form below, which holds no access gate. #}
+<div class="card empty-state">
+  <p>Make a key to connect a bot.</p>
+  <p class="empty-state-actions"><a href="#make-a-key">Make a key</a></p>
+</div>
+{% endif %}
+<h2 id="make-a-key">Make a key</h2>
+<form method="post" action="/keys">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label for="name">Name</label>
   <input class="input" id="name" name="name" value="{{ name or '' }}">
@@ -43,23 +79,17 @@
     <option value="read"{% if access != "write" %} selected{% endif %}>read</option>
     <option value="write"{% if access == "write" %} selected{% endif %}>write</option>
   </select>
-  <label for="kind">Kind</label>
-  <select class="select" id="kind" name="kind">
-    <option value="agent"{% if kind != "person" %} selected{% endif %}>agent</option>
-    <option value="person"{% if kind == "person" %} selected{% endif %}>person</option>
-  </select>
-  <label for="role">Role</label>
-  <select class="select" id="role" name="role">
-    <option value="member"{% if role != "admin" %} selected{% endif %}>member</option>
-    <option value="admin"{% if role == "admin" %} selected{% endif %}>admin</option>
-  </select>
   <label for="labels">Labels</label>
-  <input class="input" id="labels" name="labels" value="{{ labels_text or '' }}" placeholder="comma list, or all of the key of this page">
+  <input class="input" id="labels" name="labels" value="{{ labels_text or '' }}" placeholder="comma list, or all">
+  <p class="help">Your labels: {{ labels | join(", ") or "none yet" }}. The form accepts the labels you can use only: your private labels and the shared labels where you are a member.</p>
   <label for="fields">Field groups</label>
   <input class="input" id="fields" name="fields" value="{{ fields_text or '' }}" placeholder="comma list, or all, or none">
   <label for="default_label">Default label</label>
   <input class="input" id="default_label" name="default_label" value="{{ default_label or '' }}" placeholder="needed for a write key">
+  <label for="key_password">Your password</label>
+  <input class="input" id="key_password" type="password" name="password" autocomplete="current-password">
+  <p class="help">The form asks your password again: a key lives after the session ends.</p>
   <p><button class="btn btn-primary">Make the key</button></p>
 </form>
-{% endif %}
+<p class="muted">The page makes keys of the kind agent. A key of the kind person stays with the command kenweave keys add --kind person.</p>
 {% endblock %}

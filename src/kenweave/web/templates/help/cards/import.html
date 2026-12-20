@@ -1,0 +1,15 @@
+{# The card of the page "Import a vCard file" (step 1 of the help plan). At #}
+{# most 80 words; the card holds the role and the flags of the page only (the #}
+{# leak rule, the plan part 1). #}
+<h2>This page</h2>
+<p>Add the people and the places of a vCard file to the store.</p>
+{% if scope and scope.can_write %}
+<h2>You can</h2>
+<ul>
+  <li>Upload a <code>.vcf</code> file.</li>
+  <li>Show the preview.</li>
+  <li>Check the preview, then write the chosen cards.</li>
+</ul>
+{% endif %}
+<h2>Read the help</h2>
+<p><a href="/help/import-and-export#import-a-vcard-file">Import and export</a></p>

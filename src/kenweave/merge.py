@@ -182,6 +182,22 @@ def _read_conflicts(
     }
 
 
+def _refuse_other_labels(conn: psycopg.Connection, scope: Scope, merge_id: str) -> None:
+    """Plan line 117 of the multi-user plan (step 3): the staying record gets only
+    the labels of the merged record that the key holds. A merge where the merged
+    record has other labels waits for the proposals of a later plan. Until then the
+    store refuses it with the same answer as a hidden record, so the answer shows no
+    label that the key does not hold. One helper for merge_person and merge_preview.
+    """
+    row = conn.execute(
+        "SELECT 1 FROM entity_labels WHERE entity_id = %s"
+        " AND NOT (label_id = ANY(%s::uuid[])) LIMIT 1",
+        (merge_id, list(scope.label_ids)),
+    ).fetchone()
+    if row is not None:
+        raise not_found()
+
+
 def merge_preview(
     conn: psycopg.Connection, scope: Scope, keep_id: str, merge_id: str
 ) -> list[dict]:
@@ -199,6 +215,7 @@ def merge_preview(
     found = _visible_entities(conn, scope, [keep_id, merge_id], "person")
     if keep_id not in found or merge_id not in found:
         raise not_found()
+    _refuse_other_labels(conn, scope, merge_id)
     return _read_conflicts(conn, scope, found[keep_id], found[merge_id], {})["conflicts"]
 
 
@@ -225,6 +242,7 @@ def merge_person(
         raise not_found()
     keep_row, merge_row = found[keep_id], found[merge_id]
     _refuse_forgotten(conn, keep_id, merge_id)
+    _refuse_other_labels(conn, scope, merge_id)
     read = _read_conflicts(conn, scope, keep_row, merge_row, resolve)
     if read["conflicts"]:
         return {"status": "conflict", "conflicts": read["conflicts"]}

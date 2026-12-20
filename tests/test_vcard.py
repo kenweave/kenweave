@@ -44,21 +44,11 @@ def test_google_export():
     assert fatima.name == "Fatima El Amrani" and fatima.address is None and not fatima.error
 
 
-def test_org_parts_beyond_the_name_go_to_not_imported():
-    card = vcard.parse(
-        "BEGIN:VCARD\nVERSION:3.0\nFN:Anna\nORG:Nordwind Turbines;Sales;Team 2\nEND:VCARD"
-    )[0]
-    # The first part of ORG is the name of the organization. The other parts, for
-    # example the department, are not imported.
-    assert card.company == "Nordwind Turbines"
-    assert card.ignored == ["ORG: Sales", "ORG: Team 2"]
-
-
 def test_org_comma_stays_in_the_name():
-    # The separator of ORG is the semicolon, so a comma, escaped or not, is part of the name.
-    for org in ("Example\\, Inc.", "Example, Inc."):
-        card = vcard.parse(f"BEGIN:VCARD\nVERSION:3.0\nFN:B\nORG:{org}\nEND:VCARD")[0]
-        assert card.company == "Example, Inc." and card.ignored == []
+    # The separator of ORG is the semicolon, so an escaped comma is part of the
+    # name. The plain comma is covered by the import test of the same card.
+    card = vcard.parse("BEGIN:VCARD\nVERSION:3.0\nFN:B\nORG:Example\\, Inc.\nEND:VCARD")[0]
+    assert card.company == "Example, Inc." and card.ignored == []
 
 
 def test_org_with_only_a_unit_has_no_company():

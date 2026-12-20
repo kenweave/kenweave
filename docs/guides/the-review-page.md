@@ -1,4 +1,4 @@
-Confirm a value, record a notice, keep a person and do the erasure. Do this when the review page shows an item of a person.
+A label can have a policy for personal data, for example for the GDPR. The policy gives the number of days to tell a person about data from other sources. It also gives the time between two checks of the data of a person. The page Review shows the items that an admin must do: values to confirm, notices and reviews that are due, and erasure requests. Do this when the review page shows an item of a person.
 
 ## The review list
 

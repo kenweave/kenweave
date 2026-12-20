@@ -1,4 +1,4 @@
-A shared label belongs to the install. Its members see the people of the label. Do this when you share a label, invite a user, accept an invite or end a membership. The user menu holds My shared labels, and the Settings menu holds All shared labels.
+A private label is yours alone. When you share a label, each member of the label sees the people of the label. Do this when you share a label, invite a user, accept an invite or end a membership. The user menu holds My shared labels, and the Settings menu holds All shared labels.
 
 ## Share a label
 

@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}People{% endblock %} - kenweave</title>
 {# theme.js has no defer: it must set data-theme before the first paint. #}
-<script src="/static/design/theme.js"></script>
-<link rel="stylesheet" href="/static/design/tokens.css">
-<link rel="stylesheet" href="/static/design/components.css">
-<link rel="stylesheet" href="/static/web.css">
+<script src="{{ static_url('design/theme.js') }}"></script>
+<link rel="stylesheet" href="{{ static_url('design/tokens.css') }}">
+<link rel="stylesheet" href="{{ static_url('design/components.css') }}">
+<link rel="stylesheet" href="{{ static_url('web.css') }}">
 </head>
 <body>
 {% macro nav(href, text, prefixes) -%}
@@ -16,8 +16,8 @@
 {%- endmacro %}
 <nav class="navbar" aria-label="Main">
   <a href="https://kenweave.com" class="navbar-brand" aria-label="Kenweave" target="_blank" rel="noopener">
-    <img src="/static/design/horizontal-logo-light.webp" alt="" class="logo-light" width="640" height="226">
-    <img src="/static/design/horizontal-logo-dark.webp" alt="" class="logo-dark" width="640" height="226">
+    <img src="{{ static_url('design/horizontal-logo-light.webp') }}" alt="" class="logo-light" width="640" height="226">
+    <img src="{{ static_url('design/horizontal-logo-dark.webp') }}" alt="" class="logo-dark" width="640" height="226">
   </a>
   <div class="navbar-links">
     {{ nav('/', 'People', ('/people', '/merge', '/import', '/vcard')) }}
@@ -28,8 +28,70 @@
     {% if scope and scope.role == "admin" %}{{ nav('/review', 'Review', ()) }}{% endif %}
   </div>
   <div class="navbar-end">
-    {% if scope and scope.role == "admin" %}{{ nav('/admin', 'Admin', ('/labels', '/keys', '/audit')) }}{% endif %}
-    {% if scope %}<span class="key">Key: {{ scope.name }}{% if not scope.can_write %} (read only){% endif %}</span>{% endif %}
+    {% if scope %}
+    {# The user menu (the menus build of 2026-12-16): <details> without a script, #}
+    {# as the CSP script-src 'self' holds. The trigger shows the login name, the #}
+    {# mark of a read key and the count of the open invites. Both menus share one #}
+    {# name, so the browser closes the other menu when one opens (PR 176). #}
+    <details class="menu" name="navmenu">
+      <summary{% if path.startswith('/keys') or path.startswith('/labels') or path.startswith('/password') %} aria-current="page"{% endif %}>{{ user_login or scope.name }}{% if not scope.can_write %} (read only){% endif %}{% if shared_labels and shared_invites %} ({{ shared_invites }}){% endif %} ▾</summary>
+      {# The item names (the build of 2026-12-17): the user menu holds the #}
+      {# things of the user; each page item starts with "My" and an action is #}
+      {# a verb. The item of the current page is bold, with the rule of the #}
+      {# trigger: /labels/shared marks "My shared labels", not "My labels". #}
+      <div class="menu-items">
+        <a href="/keys"{% if path.startswith('/keys') %} aria-current="page"{% endif %}>My keys</a>
+        <a href="/labels"{% if path.startswith('/labels') and not path.startswith('/labels/shared') %} aria-current="page"{% endif %}>My labels</a>
+        {# The item shows for each user with the paid pages, also without a #}
+        {# membership: each user can share a label now (step 5, the review of #}
+        {# PR 178). In a free install the paid hints keep the item with the #}
+        {# badge "Pro", and it links to the feature page (step 7). #}
+        {% if shared_labels %}<a href="/labels/shared"{% if path.startswith('/labels/shared') %} aria-current="page"{% endif %}>My shared labels{% if shared_invites %} ({{ shared_invites }}){% endif %}</a>
+        {% elif paid_multi_user %}<a href="/features/shared-labels">My shared labels <span class="badge">Pro</span></a>{% endif %}
+        {# The line separates the pages from the account actions. #}
+        <hr>
+        <a href="/password"{% if path.startswith('/password') %} aria-current="page"{% endif %}>Change password</a>
+        <form method="post" action="/logout" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="menu-btn" type="submit">Log out</button>
+        </form>
+      </div>
+    </details>
+    {% endif %}
+    {% if scope and scope.role == "admin" %}
+    {# The Settings menu (the menus build of 2026-12-16): it always shows for an #}
+    {# admin of the install, because the item General (step 1 of the help plan) #}
+    {# is a core item. The other items follow the license and the ee pages as #}
+    {# before: All shared labels and All users with the ee pages (step 7), All #}
+    {# keys with more than one user, and Audit log with the license. The paid #}
+    {# hints (step 7) keep the items of a free install, with the badge "Pro", #}
+    {# and they link to the feature pages. #}
+    <details class="menu" name="navmenu">
+      <summary{% if path.startswith('/admin/general') or path.startswith('/admin/keys') or path.startswith('/admin/labels/shared') or path.startswith('/admin/users') or path.startswith('/audit') %} aria-current="page"{% endif %}>Settings ▾</summary>
+      {# The Settings menu holds the things of the whole install (the build of #}
+      {# 2026-12-17): each page item starts with "All". The item General is the #}
+      {# one exception (step 1 of the help plan): it holds the install settings #}
+      {# and no data of the store. #}
+      <div class="menu-items">
+        <a href="/admin/general"{% if path.startswith('/admin/general') %} aria-current="page"{% endif %}>General</a>
+        {% if shared_labels %}<a href="/admin/labels/shared"{% if path.startswith('/admin/labels/shared') %} aria-current="page"{% endif %}>All shared labels</a>
+        {% elif paid_multi_user %}<a href="/features/shared-labels">All shared labels <span class="badge">Pro</span></a>{% endif %}
+        {% if users_page %}<a href="/admin/users"{% if path.startswith('/admin/users') %} aria-current="page"{% endif %}>All users</a>
+        {% elif paid_multi_user %}<a href="/features/users">All users <span class="badge">Pro</span></a>{% endif %}
+        {% if user_count > 1 %}<a href="/admin/keys"{% if path.startswith('/admin/keys') %} aria-current="page"{% endif %}>All keys</a>{% endif %}
+        {% if show_audit %}<a href="/audit"{% if path.startswith('/audit') %} aria-current="page"{% endif %}>Audit log</a>
+        {% elif paid_audit %}<a href="/features/audit">Audit log <span class="badge">Pro</span></a>{% endif %}
+      </div>
+    </details>
+    {% endif %}
+    {% if scope %}
+    {# The link Help (step 1 of the help plan): the list of the task guides on #}
+    {# /help. It is a plain link at the right of the bar, as users did not find #}
+    {# it in the user menu (2026-12-18). The main nav holds the data pages only #}
+    {# (the decision of 2026-12-16). It shows for each user with a session, #}
+    {# because /help needs a login. #}
+    <a href="/help" class="nav-help"{% if path.startswith('/help') %} aria-current="page"{% endif %}>Help</a>
+    {% endif %}
     <button type="button" class="theme-toggle" aria-label="Toggle dark mode">
       <svg class="sun-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="5"></circle>
@@ -44,9 +106,37 @@
     </button>
   </div>
 </nav>
+{# The page grid (step 1 of the help plan): the main column and the aside of #}
+{# the page card. The three widths hold in static/web.css. The class has-card #}
+{# shows when the page holds a card, and the grid holds for this class only #}
+{# (the review of PR 194): a page without a card keeps the layout of today. #}
+<div class="page{% if card and page_card %} has-card{% endif %}">
 <main>
+{% if scope and shared_invites and not path.startswith('/labels/shared') %}
+{# The banner of the open invites (step 5): the count comes from the page #}
+{# context (shared_invites), so the banner adds no query. It names no #}
+{# label and no user who invited (the leak rule). The page My shared #}
+{# labels holds the invites already, so it shows no banner. #}
+<p class="alert alert-info">
+  {% if shared_invites == 1 %}You have 1 open invite to a shared label.{% else %}You have {{ shared_invites }} open invites to shared labels.{% endif %}
+  <a href="/labels/shared">Open My shared labels</a>
+</p>
+{% endif %}
 {% if done and done in messages %}<p class="alert alert-success">{{ messages[done] }}</p>{% endif %}
 {% block content %}{% endblock %}
 </main>
+{% block aside %}
+{# The page card (step 1 of the help plan): the wide copy at the right of the #}
+{# main column. The fold below the page heading holds the narrow copy; the two #}
+{# copies hide with display: none, so a screen reader reads the card one time #}
+{# (the answer 6 of 2026-12-17). A page without a card shows no empty card #}
+{# (the Cloudscape rule of the plan). The pages of ee/ may override the block. #}
+{% if card and page_card %}
+<aside class="page-aside" aria-label="About this page">
+  <div class="card help-card">{% include card %}</div>
+</aside>
+{% endif %}
+{% endblock %}
+</div>
 </body>
 </html>

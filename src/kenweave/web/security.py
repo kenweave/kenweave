@@ -1,11 +1,15 @@
-"""Browser safety for the web app. The app has no login, so these checks are the defence.
-
-While an SSH tunnel is open, any web page in the same browser can send a request to
-127.0.0.1:8090. The checks stop this:
+"""Browser safety for the web app. The login of step 2 guards the pages, and
+these checks stay as the defence around it:
 
 - The Host check stops DNS rebinding (a page that makes its own name point to 127.0.0.1).
 - The Origin check stops a form on another site from posting to the app.
-- The CSRF token is a second barrier for the same attack.
+- The CSRF token is a second barrier for the same attack. The token of an
+  authenticated form belongs to the session: its value is the session ID of the
+  cookie (step 2). The two anonymous forms (the login and the one-time link) have
+  no session yet, so they keep the cookie of the bootstrap and the HMAC of the
+  in-memory secret, as today.
+- With KENWEAVE_WEB_HTTPS the session cookie gets Secure, and every answer gets
+  the header Strict-Transport-Security.
 """
 
 import hashlib
@@ -25,6 +29,11 @@ DEFAULT_HOSTS = ("127.0.0.1:8090", "localhost:8090")
 MAX_BODY = 6 * 1024 * 1024
 COOKIE = "people_csrf"
 FIELD = "csrf_token"
+# The session cookie of the login (step 2): HttpOnly, SameSite=Strict, path /. It
+# gets Secure with KENWEAVE_WEB_HTTPS (part 3).
+SESSION_COOKIE = "kenweave_session"
+HSTS = "strict-transport-security"
+HSTS_VALUE = "max-age=31536000"  # one year, without includeSubDomains and preload
 
 # script-src 'self' lets only the theme script of the app run (static/design/theme.js).
 # Inline scripts and inline styles stay blocked.
@@ -59,12 +68,23 @@ def _header(scope: Scope, name: bytes) -> str | None:
 
 
 class SecurityMiddleware:
-    """Check Host on each request, Origin on each POST, and add the response headers."""
+    """Check Host on each request, Origin on each POST, and add the response headers.
 
-    def __init__(self, app: ASGIApp, hosts: tuple[str, ...]):
+    With `https` on (KENWEAVE_WEB_HTTPS, step 2) the answers also get the header
+    Strict-Transport-Security.
+    """
+
+    def __init__(self, app: ASGIApp, hosts: tuple[str, ...], https: bool = False):
         self.app = app
         self.hosts = tuple(h.lower() for h in hosts)
         self.origins = tuple(f"http://{h}" for h in self.hosts)
+        self.headers = dict(HEADERS)
+        if https:
+            # With HTTPS on, the browser sends an https Origin for the public
+            # address, so the https form of each host is allowed too. The http
+            # form stays for the SSH tunnel on 127.0.0.1.
+            self.origins += tuple(f"https://{h}" for h in self.hosts)
+            self.headers[HSTS] = HSTS_VALUE
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -78,9 +98,9 @@ class SecurityMiddleware:
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = [
-                    (k, v) for k, v in message["headers"] if k.decode().lower() not in HEADERS
+                    (k, v) for k, v in message["headers"] if k.decode().lower() not in self.headers
                 ]
-                headers += [(k.encode(), v.encode()) for k, v in HEADERS.items()]
+                headers += [(k.encode(), v.encode()) for k, v in self.headers.items()]
                 message = {**message, "headers": headers}
             await send(message)
 
@@ -107,7 +127,7 @@ class SecurityMiddleware:
                 message = {
                     **message,
                     "headers": message["headers"]
-                    + [(k.encode(), v.encode()) for k, v in HEADERS.items()],
+                    + [(k.encode(), v.encode()) for k, v in self.headers.items()],
                 }
             await send(message)
 
@@ -115,7 +135,13 @@ class SecurityMiddleware:
 
 
 class Csrf:
-    """A token is an HMAC of the cookie value. The secret lives in memory until restart."""
+    """A token is an HMAC of a value. The secret lives in memory until restart.
+
+    The value of an authenticated form is the session ID of the session cookie
+    (step 2): the token belongs to the session, and a token of one session fails
+    in another session. The value of the two anonymous forms (login and link) is
+    the bootstrap cookie, as before the login.
+    """
 
     def __init__(self, secret: bytes | None = None):
         self.secret = secret or secrets.token_bytes(32)
@@ -132,7 +158,7 @@ class Csrf:
 Handler = Callable[[Request], Awaitable[Response]]
 
 
-def csrf_protected(csrf: Csrf) -> Callable[[Handler], Handler]:
+def csrf_protected(csrf: Csrf, anonymous: bool = False) -> Callable[[Handler], Handler]:
     """Wrap a POST handler. The wrapper reads the form once and refuses a bad token.
 
     The form is saved in `request.state.form`, so the handler does not parse it again.
@@ -145,7 +171,19 @@ def csrf_protected(csrf: Csrf) -> Callable[[Handler], Handler]:
             if length.isdigit() and int(length) > MAX_BODY:
                 return PlainTextResponse("The upload is too large.", status_code=413)
             form = await request.form()
-            if not csrf.valid(request.cookies.get(COOKIE), form.get(FIELD)):  # type: ignore[arg-type]
+            # A POST without a valid token fails, also with a valid session
+            # (the test list of step 2). The value is the session ID when a
+            # session exists, else the bootstrap cookie of the anonymous forms.
+            # The two anonymous forms (login and one-time link) always check the
+            # bootstrap cookie, also when the request holds a session cookie
+            # (the bug of 2026-12-16): a chat app opens the login without the
+            # session cookie, so the page holds the bootstrap token, and the POST
+            # of the same form comes from the site, with the session cookie.
+            if anonymous:
+                value = request.cookies.get(COOKIE)
+            else:
+                value = request.cookies.get(SESSION_COOKIE) or request.cookies.get(COOKIE)
+            if not csrf.valid(value, form.get(FIELD)):  # type: ignore[arg-type]
                 return PlainTextResponse(
                     "Invalid or missing form token. Reload the page.", status_code=403
                 )

@@ -5,23 +5,25 @@ share the 30-day window of the zone. The display zone is UTC in this module, as 
 the setting KENWEAVE_UI_TZ.
 """
 
+import contextlib
 import datetime as dt
 import html
 import json
 import re
+import uuid
 
 import psycopg
 import pytest
 from starlette.testclient import TestClient
 
-from kenweave import admin_cli, merge, service
+from kenweave import admin_cli, keys, merge, service, users
 from kenweave.db import make_pool
 from kenweave.migrate import migrate
-from kenweave.scope import authenticate, hash_key
+from kenweave.scope import FIELD_GROUPS, authenticate, hash_key
 from kenweave.seed import DEV_KEYS, load
 from kenweave.web.app import build_ui_app
 
-from .conftest import ROOT, World, _fresh_database, set_db_settings
+from .conftest import ROOT, World, _fresh_database, login_as, make_key, set_db_settings, web_user
 
 # The paid module of the folder ee (part 3 of the open-source release plan). The repo
 # holds the folder, the public release does not. Skip the module only when the folder
@@ -46,8 +48,8 @@ def world():
     url = _fresh_database("people_audit_test")
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
         migrate(conn)
-        load(conn)
-    return World(url, {})
+        ids = load(conn)
+    return World(url, ids)
 
 
 @pytest.fixture(scope="module")
@@ -57,9 +59,18 @@ def pool(world):
     pool.close()
 
 
+_SESSIONS: dict[str, tuple[str, str]] = {}
+
+
 def make_client(pool, key=DEV_KEYS["ui"]):
-    app = build_ui_app(pool, key, hosts=(HOST, "localhost:8090"))
-    return TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    # Step 2: the web app acts through sessions. The client logs in as a user
+    # whose web key copies the scope of the given key.
+    app = build_ui_app(pool, hosts=(HOST, "localhost:8090"))
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    if key is not None:
+        login_name, password = web_user(pool, key, _SESSIONS)
+        login_as(client, login_name, password, ORIGIN)
+    return client
 
 
 def today_utc() -> dt.date:
@@ -74,6 +85,22 @@ def line_of(lines, day, key):
 
 def write_conn(world):
     return psycopg.connect(world.conninfo, row_factory=psycopg.rows.dict_row, autocommit=True)
+
+
+@contextlib.contextmanager
+def session(world):
+    """A write connection in transaction mode, as the store runs a call.
+
+    One commit ends one transaction, and `now()` gives one value for each transaction
+    (the plan of the source rows). The tests commit after each call, as the MCP server
+    and the web app do, so the rows of one call share one time and the merge of the
+    source rows sees the same transaction as the store.
+    """
+    conn = psycopg.connect(world.conninfo, row_factory=psycopg.rows.dict_row)
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
 # --- the zone ---------------------------------------------------------------------------
@@ -120,6 +147,46 @@ def test_the_summary_counts_a_work_session(world):
     assert line["kinds_text"] == "2 new people, 1 relation, 1 note"
     # The rows are of the key that views the page: no flag.
     assert line["flags"] == []
+
+
+def test_the_summary_shows_the_user_of_the_key(world):
+    # Decision 3 of the build of step 1: key names are unique per user only, so the
+    # summary shows the user of the key. Two keys of the name `family-bot` sit in two
+    # lines, one per user. The test runs in one transaction and rolls it back, so the
+    # shared world stays as the other tests find it.
+    conn = psycopg.connect(world.conninfo, row_factory=psycopg.rows.dict_row)
+    try:
+        sole_login = str(conn.execute("SELECT login_name FROM users").fetchone()["login_name"])
+        # A second user with a key of the same name, and a write of that key.
+        dup = users.add_user(conn, "dup", full_name="Dup User")
+        work = keys.add_label(conn, "work", dup)
+        raw_dup = "ps_test_" + uuid.uuid4().hex
+        make_key(
+            conn,
+            "family-bot",
+            dup,
+            access="write",
+            key_hash=hash_key(raw_dup),
+            fields=sorted(FIELD_GROUPS),
+            default_label_id=work,
+            labels=[work],
+            kind="person",
+        )
+        scope_dup = authenticate(conn, raw_dup)
+        assert scope_dup is not None
+        service.create_person(conn, scope_dup, name="Dup audit")
+        # A write of the family-bot key of the one user of the seed, in the same test.
+        scope_sole = authenticate(conn, DEV_KEYS["family-bot"])
+        assert scope_sole is not None
+        service.create_person(conn, scope_sole, name="Sole audit")
+        day = today_utc()
+        lines = audit_summary.summary_lines(conn, None, days=7)
+        mine = [line for line in lines if line["date"] == day and line["key"] == "family-bot"]
+        assert {line["user"] for line in mine} == {sole_login, "dup"}
+        assert len(mine) == 2
+    finally:
+        conn.rollback()
+        conn.close()
 
 
 def test_the_detail_shows_the_rows_with_the_old_and_new_values(world):
@@ -348,20 +415,16 @@ def test_a_relation_row_needs_both_ends_visible(world, pool, monkeypatch):
         wk = service.create_person(conn, network_bot, "Wendy bridge")["person"]["id"]  # work
         # A key that holds family and work links the family person to the work person.
         # A write key needs a default label for the entities it makes.
-        default_label_id = conn.execute(
-            "SELECT id FROM entities WHERE type = 'label' AND display_name = 'family'"
-        ).fetchone()["id"]
-        key_id = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, fields, default_label_id)"
-            " VALUES ('bridge', %s, 'write', 'member', %s, %s) RETURNING id",
-            (hash_key("bridge-key"), ["relations"], default_label_id),
-        ).fetchone()["id"]
-        for label in ("family", "work"):
-            conn.execute(
-                "INSERT INTO key_labels (key_id, label_id)"
-                " SELECT %s, id FROM entities WHERE type = 'label' AND display_name = %s",
-                (key_id, label),
-            )
+        make_key(
+            conn,
+            "bridge",
+            world.ids["user:owner"],
+            access="write",
+            key_hash=hash_key("bridge-key"),
+            fields=["relations"],
+            default_label_id=world.ids["label:family"],
+            labels=[world.ids["label:family"], world.ids["label:work"]],
+        )
         bridge = authenticate(conn, "bridge-key")
         service.add_relation(conn, bridge, fam, "friend", wk)
         ui = authenticate(conn, DEV_KEYS["ui"])
@@ -461,11 +524,18 @@ def test_an_unmapped_value_key_stays_out_whatever_its_type(world):
             " SELECT %s, id FROM entities WHERE type = 'label' AND display_name = 'leak-test'",
             (p,),
         )
-        # A row with an unknown scalar key and an unknown list key.
+        # A row with an unknown scalar key and an unknown list key. The row holds the
+        # user of the key, as the writers of the store do (migration 0030): the
+        # summary groups the lines by the user of the key (decision 3 of step 1).
         conn.execute(
-            "INSERT INTO audit_log (key_id, tool, action, target_type, target_id, new_values)"
-            " VALUES (%s, 'update_person', 'update', 'entity', %s, %s)",
-            (family_bot.key_id, p, json.dumps({"mystery_word": "shh", "mystery_list": ["a", "b"]})),
+            "INSERT INTO audit_log (key_id, user_id, tool, action, target_type, target_id,"
+            " new_values) VALUES (%s, %s, 'update_person', 'update', 'entity', %s, %s)",
+            (
+                family_bot.key_id,
+                family_bot.user_id,
+                p,
+                json.dumps({"mystery_word": "shh", "mystery_list": ["a", "b"]}),
+            ),
         )
         day = today_utc()
         leak_rows = audit_summary.day_rows(conn, leak, day, "family-bot")
@@ -490,21 +560,60 @@ def test_without_the_paid_setting_the_pages_are_not_registered(pool, monkeypatch
     # The route is not registered: the GET gives the normal 404 of an unknown path.
     assert c.get("/audit").status_code == 404
     assert c.get("/no-such-path").status_code == 404
-    # The admin index holds no link to the summary.
-    assert "/audit" not in c.get("/admin").text
+    # The Settings menu holds no link to the summary (the menus build of
+    # 2026-12-16: the page /admin is gone). The paid hints (step 7) keep the
+    # item with the badge "Pro", and it links to the feature page, not to the
+    # summary.
+    home = c.get("/").text
+    assert 'href="/audit"' not in home
+    assert '<a href="/features/audit">Audit log <span class="badge">Pro</span></a>' in home
 
 
 def test_with_the_paid_setting_the_pages_open(pool, monkeypatch, world):
     monkeypatch.setenv("KENWEAVE_PAID", "1")
     c = make_client(pool)
     html = c.get("/audit").text
-    assert "Audit summary" in html
+    assert "Audit log" in html
     assert "family-bot" in html
-    # The admin index gets the link when the paid setting is on.
-    assert "/audit" in c.get("/admin").text
+    # The Settings menu gets the link when the paid setting is on.
+    assert "/audit" in c.get("/").text
     # The day page of the line opens, and an unknown day gives 404.
     assert c.get(f"/audit/day/{today_utc().isoformat()}?key=family-bot").status_code == 200
     assert c.get("/audit/day/not-a-day").status_code == 404
+
+
+def test_the_audit_page_shows_its_card(pool, monkeypatch):
+    # Step 3 of the help plan: the page of ee/ gets its card through the hook
+    # (ee_hook.page_cards), as it gets its routes. The card holds two copies:
+    # the aside at the right and the fold below the heading (the plan, part
+    # 1). The day page is a drill-down of one line: it holds no card.
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool)
+    html = c.get("/audit").text
+    assert "A row about a record the key cannot see does not show." in html
+    assert html.count('class="page-aside"') == 1
+    assert html.count('class="page-fold"') == 1
+    day = c.get(f"/audit/day/{today_utc().isoformat()}?key=family-bot").text
+    assert 'class="page-aside"' not in day
+    assert 'class="page-fold"' not in day
+
+
+def test_the_audit_guide_shows_with_the_feature_on(pool, monkeypatch):
+    # The plan, part 3: the paid guide The audit log shows with the audit
+    # feature, and the card links to the heading of the guide (the test list
+    # of the plan).
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool)
+    index = c.get("/help").text
+    assert "The audit log" in index
+    assert 'href="/help/the-audit-log"' in index
+    guide = c.get("/help/the-audit-log")
+    assert guide.status_code == 200
+    ids = set(re.findall(r'<h2 id="([^"]+)"', guide.text))
+    assert {"read-the-summary", "open-a-day"} <= ids
+    html = c.get("/audit").text
+    aside = html[html.index('class="page-aside"') :]
+    assert 'href="/help/the-audit-log#read-the-summary"' in aside
 
 
 def test_the_pages_show_the_words_and_the_json(pool, monkeypatch, world):
@@ -532,11 +641,15 @@ def test_the_pages_show_the_words_and_the_json(pool, monkeypatch, world):
 def test_the_member_role_gets_no_audit_page(pool, monkeypatch, world):
     monkeypatch.setenv("KENWEAVE_PAID", "1")
     with write_conn(world) as conn:
-        # A key without the role admin: the audit page is no page for the key.
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, fields)"
-            " VALUES ('audit-member', %s, 'read', 'member', %s)",
-            (hash_key("audit-member-key"), ["relations"]),
+        # A key of the kind agent: its scope role is member, whatever the role of
+        # its user is (migration 0030). The audit page is no page for the key.
+        make_key(
+            conn,
+            "audit-member",
+            world.ids["user:owner"],
+            key_hash=hash_key("audit-member-key"),
+            fields=["relations"],
+            labels=[world.ids["label:family"]],
         )
     c = make_client(pool, key="audit-member-key")
     assert c.get("/audit").status_code == 403
@@ -558,10 +671,12 @@ def test_no_page_holds_a_key_value(pool, monkeypatch, world):
     monkeypatch.setenv("KENWEAVE_PAID", "1")
     value = "ps_audit_987654321"
     with write_conn(world) as conn:
-        conn.execute(
-            "INSERT INTO keys (name, key_hash, access, role, fields)"
-            " VALUES ('audit-leak', %s, 'read', 'member', %s)",
-            (value, ["relations"]),
+        make_key(
+            conn,
+            "audit-leak",
+            world.ids["user:owner"],
+            key_hash=hash_key(value),
+            fields=["relations"],
         )
     c = make_client(pool)
     # The page and the day page show no key value, as the data pages do.
@@ -584,9 +699,10 @@ def test_the_cli_summary_gives_the_same_counts_as_the_module(pool, monkeypatch, 
     assert len(out) == len(lines)
     # The page and the command call the same functions: the counts are the same.
     for text, line in zip(out, lines, strict=True):
-        day, key, kind, count, kinds, flags = text.split("\t")
+        day, key, user, kind, count, kinds, flags = text.split("\t")
         assert day == line["date"].isoformat()
         assert key == line["key"]
+        assert user == (line["user"] or "-")
         assert kind == line["kind"]
         assert int(count) == line["count"]
         assert kinds == line["kinds_text"]
@@ -623,6 +739,17 @@ def test_the_rows_of_the_cli_sit_under_operator(monkeypatch, world, capsys):
     with write_conn(world) as conn:
         # A row without a key: a write of the CLI, as the fix of channels makes it.
         p = conn.execute("SELECT id FROM entities WHERE display_name = 'Rowan audit'").fetchone()
+        if p is None:
+            # The test makes its own row: the suite distributes the tests over
+            # the workers, and each worker holds its own world, so the row of
+            # the test above may sit in another world. The row of the create
+            # stays under family-bot: the summary of the operator does not hold
+            # it, and the count "1 change" stays.
+            family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+            service.create_person(conn, family_bot, "Rowan audit")
+            p = conn.execute(
+                "SELECT id FROM entities WHERE display_name = 'Rowan audit'"
+            ).fetchone()
         conn.execute(
             "INSERT INTO audit_log (key_id, tool, action, target_type, target_id, new_values)"
             " VALUES (NULL, 'channels_fix', 'update', 'entity', %s, %s)",
@@ -643,3 +770,379 @@ def test_the_cli_refuses_the_group_without_the_setting(monkeypatch, world, capsy
         admin_cli.run(["audit", "summary"])
     assert exc.value.code == 2
     assert "audit" in capsys.readouterr().err
+
+
+# --- the source rows on the day page (the plan of the source rows) -----------------------
+#
+# A write with a `source` makes two audit rows in one transaction: the row of the record
+# and the row of the source, with the same time, key, target type and target ID. The day
+# page and the summary merge the source row into the row of its record. The sessions
+# below commit after each call, as the MCP server and the web app do: one call, one
+# transaction, one value of `now()`.
+
+
+def test_a_note_with_a_source_shows_one_line_with_the_source(world, pool, monkeypatch):
+    # A work session of a bot key: the note with a source. The day page shows one line
+    # with the source, and the summary counts the note once.
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        ui = authenticate(conn, DEV_KEYS["ui"])
+        p = service.create_person(conn, family_bot, "Palm audit")["person"]["id"]
+        conn.commit()
+        day = today_utc()
+        before = line_of(audit_summary.summary_lines(conn, ui), day, "family-bot")
+        note = service.add_note(
+            conn,
+            family_bot,
+            "A note of the palm audit.",
+            linked_ids=[p],
+            source={"kind": "from_person", "purpose": "Heard at the family visit."},
+        )["note"]["id"]
+        conn.commit()
+        after = line_of(audit_summary.summary_lines(conn, ui), day, "family-bot")
+        rows_ui = audit_summary.day_rows(conn, ui, day, "family-bot")
+        rows_bot = audit_summary.day_rows(conn, family_bot, day, "family-bot")
+    # The summary counts the note once: the source row does not count.
+    assert after["count"] == before["count"] + 1
+    assert after["kinds"].get("notes", 0) == before["kinds"].get("notes", 0) + 1
+    # One line for the note, with the source after the labels, for the viewer of the
+    # page and for the writer. The name of a note row is the ID of the note. The leak
+    # rule of the sources (the GDPR plan, part 1): a key reads the group notes, so it
+    # sees the kind of the source, and the purpose hides, as get_person hides it.
+    for rows in (rows_ui, rows_bot):
+        notes = [r for r in rows if r["tool"] == "add_note" and str(r["name"]) == str(note)]
+        assert len(notes) == 1
+        assert notes[0]["kind"] == "notes"
+        assert notes[0]["new"]["source"] == ["from_person"]
+    # The day page of the key holds no text of the purpose: one line, not two, and the
+    # purpose of the source hides from the key.
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool)
+    page = html.unescape(c.get(f"/audit/day/{day.isoformat()}?key=family-bot").text)
+    assert "Heard at the family visit." not in page
+
+
+def test_set_person_with_a_new_source_on_an_existing_person_shows_one_line(
+    world, pool, monkeypatch
+):
+    # A work session of a bot key: a change with a new source on a person that exists.
+    # One line with the source, 1 change in the summary, and no flag "new records".
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        ui = authenticate(conn, DEV_KEYS["ui"])
+        p = service.create_person(conn, family_bot, "Quill audit")["person"]["id"]
+        conn.commit()
+        day = today_utc()
+        before = line_of(audit_summary.summary_lines(conn, ui), day, "family-bot")
+        service.set_person(
+            conn,
+            family_bot,
+            p,
+            skills=["Quill craft"],
+            source={
+                "kind": "web",
+                "url": "https://example.invalid/quill",
+                "purpose": "The quill call reported it.",
+            },
+        )
+        conn.commit()
+        after = line_of(audit_summary.summary_lines(conn, ui), day, "family-bot")
+        rows = audit_summary.day_rows(conn, ui, day, "family-bot")
+    # The summary counts the change once: the source row does not count.
+    assert after["kinds"].get("changes", 0) == before["kinds"].get("changes", 0) + 1
+    # One line: the row of the record shows the source, and no second line of the source
+    # shows with the flag "new records". The leak rule of the sources (the GDPR plan,
+    # part 1): a key sees the kind only; the url and the purpose hide.
+    updates = [r for r in rows if r["tool"] == "update_person" and r["name"] == "Quill audit"]
+    assert len(updates) == 1
+    assert updates[0]["new"]["source"] == ["web"]
+    assert "new records" not in updates[0]["flags"]
+    assert not [r for r in rows if r["tool"] == "set_person" and r["name"] == "Quill audit"]
+    # The day page of the key holds no text of the url and of the purpose.
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool)
+    page = html.unescape(c.get(f"/audit/day/{day.isoformat()}?key=family-bot").text)
+    assert "https://example.invalid/quill" not in page
+    assert "The quill call reported it." not in page
+
+
+def test_set_person_with_two_fields_and_two_sources_shows_both(world, pool, monkeypatch):
+    # A work session of a bot key: one call with two new values. The call writes one
+    # source row for each value, and one line shows both sources.
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        p = service.create_person(conn, family_bot, "Rill audit")["person"]["id"]
+        conn.commit()
+        service.set_person(
+            conn,
+            family_bot,
+            p,
+            skills=["Rill craft"],
+            interests=["Rill games"],
+            source={"kind": "from_person", "purpose": "Two values in one call."},
+        )
+        conn.commit()
+        day = today_utc()
+        rows = audit_summary.day_rows(conn, family_bot, day, "family-bot")
+    updates = [r for r in rows if r["tool"] == "update_person" and r["name"] == "Rill audit"]
+    assert len(updates) == 1
+    # One line with both sources: the record row got two source rows of the call. The
+    # leak rule of the sources (the GDPR plan, part 1): a key sees the kind only.
+    assert updates[0]["new"]["source"] == ["from_person", "from_person"]
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool)
+    page = html.unescape(c.get(f"/audit/day/{day.isoformat()}?key=family-bot").text)
+    # The row of the record is the one row of the call, and the purpose of the source
+    # hides from the key.
+    assert "Two values in one call." not in page
+
+
+def test_a_source_added_later_gets_its_own_line_with_the_word_source(world):
+    # A work session of a bot key: a member_of link without a source, and a later call
+    # that adds a source to the link that exists. The source row has no record row in
+    # the same transaction: it gets its own line, with the word "source", and it counts
+    # once as "changes". The line shows to the operator: a relation row needs both ends
+    # in the row, and the source row holds no ends (the leak rule of the relation rows).
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        gym = str(
+            conn.execute(
+                "SELECT id FROM entities WHERE type = 'place' AND display_name = 'Fit Gym'"
+            ).fetchone()["id"]
+        )
+        jan = service.create_person(conn, family_bot, "Sable audit")["person"]["id"]
+        conn.commit()
+        service.add_relation(conn, family_bot, jan, "member_of", gym)
+        conn.commit()
+        day = today_utc()
+        before = line_of(
+            audit_summary.summary_lines(conn, None, key_name="family-bot"), day, "family-bot"
+        )
+        service.add_relation(
+            conn,
+            family_bot,
+            jan,
+            "member_of",
+            gym,
+            source={"kind": "from_person", "purpose": "The later call said it."},
+        )
+        conn.commit()
+        after = line_of(
+            audit_summary.summary_lines(conn, None, key_name="family-bot"), day, "family-bot"
+        )
+        rows = audit_summary.day_rows(conn, None, day, "family-bot")
+    # The source row alone counts once as "changes", and no longer as a relation.
+    assert after["kinds"].get("changes", 0) == before["kinds"].get("changes", 0) + 1
+    assert after["kinds"].get("relations", 0) == before["kinds"].get("relations", 0)
+    # One line with the word "source", and no flag "new records", also for the operator.
+    sources = [r for r in rows if r["tool"] == "add_relation" and (r["new"] or {}).get("source")]
+    assert len(sources) == 1
+    assert sources[0]["new"]["source"] == ["from_person, The later call said it."]
+    assert sources[0]["kind"] == "changes"
+    assert sources[0]["flags"] == []
+    # The line of the first call stays a relation line, without a source.
+    links = [
+        r
+        for r in rows
+        if r["tool"] == "add_relation" and r["name"] == "Sable audit member_of Fit Gym"
+    ]
+    assert len(links) == 1
+    assert links[0]["kind"] == "relations"
+
+
+def test_a_note_without_a_source_stays_one_line(world):
+    # A work session of a bot key: a note without a source. One line, as now, and no
+    # source entry in the values.
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        p = service.create_person(conn, family_bot, "Tarn audit")["person"]["id"]
+        conn.commit()
+        note = service.add_note(conn, family_bot, "A note of the tarn audit.", linked_ids=[p])[
+            "note"
+        ]["id"]
+        conn.commit()
+        day = today_utc()
+        rows = audit_summary.day_rows(conn, family_bot, day, "family-bot")
+    notes = [r for r in rows if r["tool"] == "add_note" and str(r["name"]) == str(note)]
+    assert len(notes) == 1
+    assert notes[0]["kind"] == "notes"
+    assert "source" not in (notes[0]["new"] or {})
+
+
+def test_a_key_that_cannot_see_the_person_sees_no_source_and_no_count(world, pool, monkeypatch):
+    # The leak rule (the rule of the audit page, and the GDPR plan, part 1): a source row
+    # passes _row_visible before the merge, as each row does. A viewer key that cannot
+    # see the person of the source sees no source and no count, also not in a merged
+    # line. The leak rule of the sources (_source_rows_for of the core): a key that reads
+    # the group of the source sees the kind only, and never the url and the purpose.
+    with session(world) as conn:
+        network_bot = authenticate(conn, DEV_KEYS["network-bot"])
+        ui = authenticate(conn, DEV_KEYS["ui"])
+        day = today_utc()
+        p = service.create_person(conn, network_bot, "Vera work")["person"]["id"]
+        conn.commit()
+        service.set_person(
+            conn,
+            network_bot,
+            p,
+            skills=["Work craft"],
+            source={"kind": "from_person", "purpose": "The work call said it."},
+        )
+        conn.commit()
+        # The ui key holds no work: it sees no row and no count, the record row and the
+        # source row together.
+        assert audit_summary.day_rows(conn, ui, day, "network-bot") == []
+        for line in audit_summary.summary_lines(conn, ui):
+            assert line["key"] != "network-bot"
+        # The writer sees the merged line: one line with the kind of the source, and no
+        # text of the purpose.
+        rows = audit_summary.day_rows(conn, network_bot, day, "network-bot")
+        updates = [r for r in rows if r["tool"] == "update_person" and r["name"] == "Vera work"]
+        assert len(updates) == 1
+        assert updates[0]["new"]["source"] == ["from_person"]
+    # The day page of the ui key holds no text of the source.
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool)
+    page = html.unescape(c.get(f"/audit/day/{day.isoformat()}?key=network-bot").text)
+    assert "The work call said it." not in page
+
+
+def test_a_key_without_the_channels_group_sees_no_source(world, pool, monkeypatch):
+    # The leak rule of the sources (the GDPR plan, part 1, as _source_rows_for of the
+    # core decides it): a source shows only where its value shows. The source of the
+    # field channels needs the group channels. A key that does not hold the group sees
+    # no source: the merged line has no "source" entry, and the page holds no text of
+    # the channel and of the source.
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        p = service.create_person(conn, family_bot, "Chan audit")["person"]["id"]
+        conn.commit()
+        # A key of the kind person that holds the family label and no channels: it
+        # opens the audit page and sees the rows of the family bot. The user of the
+        # key holds the role admin (migration 0030).
+        label_id = conn.execute(
+            "SELECT id FROM entities WHERE type = 'label' AND display_name = 'family'"
+        ).fetchone()["id"]
+        make_key(
+            conn,
+            "audit-nochan",
+            world.ids["user:owner"],
+            key_hash=hash_key("audit-nochan-key"),
+            kind="person",
+            fields=["relations"],
+            default_label_id=label_id,
+            labels=[label_id],
+        )
+        conn.commit()
+        service.set_person(
+            conn,
+            family_bot,
+            p,
+            add_channels=[{"kind": "mail", "value": "chan@example.invalid"}],
+            source={"kind": "from_person", "purpose": "The channel call said it."},
+        )
+        conn.commit()
+        day = today_utc()
+        nochan = authenticate(conn, "audit-nochan-key")
+        rows = audit_summary.day_rows(conn, nochan, day, "family-bot")
+    channels = [r for r in rows if r["tool"] == "set_channels" and r["name"] == "Chan audit"]
+    assert len(channels) == 1
+    # The merged line has no source entry, and the channels value stays out: the key
+    # does not read the group channels.
+    assert "source" not in (channels[0]["new"] or {})
+    assert "channels" not in (channels[0]["new"] or {})
+    # The page of the key holds no text of the channel and of the source.
+    monkeypatch.setenv("KENWEAVE_PAID", "1")
+    c = make_client(pool, key="audit-nochan-key")
+    page = html.unescape(c.get(f"/audit/day/{day.isoformat()}?key=family-bot").text)
+    assert "chan@example.invalid" not in page
+    assert "The channel call said it." not in page
+
+
+def test_the_operator_sees_the_kind_the_url_and_the_purpose(world):
+    # The leak rule of the sources (the GDPR plan, part 1): a key never sees the url and
+    # the purpose of a source, as get_person gives them nowhere. The operator of the CLI
+    # has no scope and sees the whole source: the kind, the url and the purpose.
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        p = service.create_person(conn, family_bot, "Omar audit")["person"]["id"]
+        conn.commit()
+        service.set_person(
+            conn,
+            family_bot,
+            p,
+            skills=["Omar craft"],
+            source={
+                "kind": "web",
+                "url": "https://example.invalid/omar",
+                "purpose": "The operator check.",
+            },
+        )
+        conn.commit()
+        day = today_utc()
+        rows = audit_summary.day_rows(conn, None, day, "family-bot")
+    updates = [r for r in rows if r["tool"] == "update_person" and r["name"] == "Omar audit"]
+    assert len(updates) == 1
+    assert updates[0]["new"]["source"] == ["web, https://example.invalid/omar, The operator check."]
+
+
+def test_a_source_row_alone_that_the_viewer_cannot_read_shows_no_line_and_counts_nothing(world):
+    # The leak rule of the sources (the GDPR plan, part 1, as _source_rows_for of the
+    # core decides it): a source shows only where its value shows. The source of a
+    # member_of link needs the group relations. A source row alone shows no line and
+    # gives no count to a key that does not read the group relations.
+    with session(world) as conn:
+        family_bot = authenticate(conn, DEV_KEYS["family-bot"])
+        gym = str(
+            conn.execute(
+                "SELECT id FROM entities WHERE type = 'place' AND display_name = 'Fit Gym'"
+            ).fetchone()["id"]
+        )
+        nils = service.create_person(conn, family_bot, "Nils audit")["person"]["id"]
+        conn.commit()
+        service.add_relation(conn, family_bot, nils, "member_of", gym)
+        conn.commit()
+        # A key that sees the link (the labels family and daycare) and holds no
+        # relations.
+        label_ids = [
+            str(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM entities WHERE type = 'label' AND display_name = ANY(%s)",
+                (["family", "daycare"],),
+            ).fetchall()
+        ]
+        make_key(
+            conn,
+            "audit-norel",
+            world.ids["user:owner"],
+            key_hash=hash_key("audit-norel-key"),
+            fields=["notes"],
+            labels=label_ids,
+        )
+        conn.commit()
+        viewer = authenticate(conn, "audit-norel-key")
+        day = today_utc()
+        before = line_of(
+            audit_summary.summary_lines(conn, viewer, key_name="family-bot"), day, "family-bot"
+        )
+        service.add_relation(
+            conn,
+            family_bot,
+            nils,
+            "member_of",
+            gym,
+            source={"kind": "from_person", "purpose": "The hidden source."},
+        )
+        conn.commit()
+        after = line_of(
+            audit_summary.summary_lines(conn, viewer, key_name="family-bot"), day, "family-bot"
+        )
+        rows = audit_summary.day_rows(conn, viewer, day, "family-bot")
+    # The counts stay: the source row alone gives no count to the viewer.
+    assert after["kinds"] == before["kinds"]
+    assert after["count"] == before["count"]
+    # No line with the source: the source row of the link does not show.
+    assert not [r for r in rows if r["tool"] == "add_relation" and (r["new"] or {}).get("source")]
+    # The line of the link itself stays visible: the key sees both ends.
+    links = [r for r in rows if r["tool"] == "add_relation" and "Nils audit" in str(r["name"])]
+    assert len(links) == 1

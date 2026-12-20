@@ -2,6 +2,7 @@
 {% block title %}Review: {{ person.name or '(no name)' }}{% endblock %}
 {% block content %}
 <h1 dir="auto">Review: {{ person.name or '(no name)' }}</h1>
+{% include "help/fold.html" %}
 <p><a href="/review">&larr; All the due items</a> &middot; <a href="/people/{{ person.id }}">The person</a></p>
 {% if erasure %}
 <p class="muted">There is an open erasure request for this person. The store refuses each write

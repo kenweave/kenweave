@@ -22,13 +22,16 @@ PUBLIC_KEY_FILE = _PUBLIC_DIR / "public_key.txt"
 PUBLIC_KEY_FILE.write_text(PUBLIC_KEY_B64 + "\n")
 
 
-def sign(customer="test", plan="test", features=(), agent_keys=None, end_date="2099-12-31") -> str:
+def sign(
+    customer="test", plan="test", features=(), agent_keys=None, users=None, end_date="2099-12-31"
+) -> str:
     """Make a token the test key signs: the payload and the signature, base64url, a dot."""
     data = {
         "customer": customer,
         "plan": plan,
         "features": list(features),
         "agent_keys": agent_keys,
+        "users": users,
         "end_date": end_date,
     }
     payload = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()

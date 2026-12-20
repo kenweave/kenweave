@@ -13,19 +13,13 @@ from kenweave import seed, service
 from kenweave.errors import StoreError
 from kenweave.scope import Scope, authenticate, hash_key
 
+from .conftest import make_key
+
 
 def _new_key(conn, label_ids: list[str], fields=("relations", "notes")) -> tuple[str, Scope]:
     """Make a key that holds only the given labels, and return its string and scope."""
     key = f"k-{uuid.uuid4()}"
-    row = conn.execute(
-        "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-        " VALUES (%s, %s, 'read', NULL, %s::text[]) RETURNING id",
-        (key, hash_key(key), list(fields)),
-    ).fetchone()
-    for label_id in label_ids:
-        conn.execute(
-            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (row["id"], label_id)
-        )
+    make_key(conn, key, key_hash=hash_key(key), fields=list(fields), labels=label_ids)
     scope = authenticate(conn, key)
     assert scope is not None
     return key, scope

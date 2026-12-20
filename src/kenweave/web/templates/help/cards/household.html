@@ -1,0 +1,14 @@
+{# The card of the page of a household or a place (step 1 of the help plan). #}
+{# At most 80 words; the card names no place and holds no data of the store #}
+{# (the leak rule, the plan part 1). #}
+<h2>This page</h2>
+<p>One household or one place, with its members, its notes and the relations between its members.</p>
+{% if scope and scope.can_write %}
+<h2>You can</h2>
+<ul>
+  <li>Edit this place.</li>
+  <li>Add a note.</li>
+</ul>
+{% endif %}
+<h2>Read the help</h2>
+<p><a href="/help/a-family#the-household-page">A family</a></p>

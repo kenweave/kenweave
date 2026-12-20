@@ -8,6 +8,7 @@ is appended to every fixed database name. Without xdist the names stay as they a
 """
 
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -19,10 +20,11 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from kenweave import seed
+from kenweave import login, seed
 from kenweave.db import parts_to_conninfo
 from kenweave.migrate import migrate
-from kenweave.scope import Scope, authenticate
+from kenweave.scope import Scope, authenticate, hash_key
+from kenweave.users import add_user
 
 
 def _admin_parts() -> dict[str, str]:
@@ -127,12 +129,15 @@ def _migrate_upto(conn: psycopg.Connection, tmp_path: Path, upto: int) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def test_license():
-    """A valid test license that raises the key limit of the whole test session.
+    """A valid test license that raises the key limit and the user limit of the session.
 
     Part 3 of the open-source release plan puts a limit in the code: without a valid
     license the store holds at most five active agent keys. The seed of every test world
-    makes five, so a test that makes a key would hit the limit. The fixture holds a test
-    license with a high number, so the existing tests test what they test. The license
+    makes five, so a test that makes a key would hit the limit. Step 7 of the multi-user
+    plan adds the user limit: without a valid license the store holds one active user,
+    and the tests make a second user in the web tests and in the multi-user tests. The
+    fixture holds a test license with a high number for both limits, so the existing
+    tests test what they test and the multi-user pages start in the tests. The license
     holds no features, so the audit stays off unless a test sets the old switch. The
     license tests (test_license.py) clear or change the token for their cases.
     """
@@ -151,6 +156,7 @@ def test_license():
         "plan": "test",
         "features": [],
         "agent_keys": 100,
+        "users": 100,
         "end_date": "2099-12-31",
     }
     payload = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
@@ -194,7 +200,7 @@ class World:
 
     def name_of(self, entity_id: str) -> str:
         for short, value in self.ids.items():
-            if value == entity_id and not short.startswith(("label:", "key:")):
+            if value == entity_id and not short.startswith(("label:", "key:", "user:")):
                 return short
         raise KeyError(entity_id)
 
@@ -242,24 +248,35 @@ def custom_scope(conn):
     """Make a scope that sees exactly the given entities. Use it for leak-rule cases."""
 
     def make(ids: dict[str, str], visible: list[str], fields=("relations", "gender"), write=False):
+        # The label and the key belong to the one user of the world (migration
+        # 0030): every label is a private label of that user, and every key has a
+        # user. The scope gets the user_id, as the scopes of the store do. The ids
+        # dict of the caller holds the entities of the case only, so the user comes
+        # from the database.
+        user_id = str(conn.execute("SELECT id FROM users").fetchone()["id"])
         label = conn.execute(
             "INSERT INTO entities (type, display_name) VALUES ('label', %s) RETURNING id",
             (f"test-{uuid.uuid4()}",),
         ).fetchone()["id"]
+        conn.execute(
+            "INSERT INTO label_access (label_id, kind, owner_id) VALUES (%s, 'private', %s)",
+            (label, user_id),
+        )
         for short in visible:
             conn.execute(
                 "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
                 (ids[short], label),
             )
         key = conn.execute(
-            "INSERT INTO keys (name, key_hash, access, default_label_id, fields)"
-            " VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            "INSERT INTO keys (name, key_hash, access, default_label_id, fields, user_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
             (
                 f"k-{uuid.uuid4()}",
                 uuid.uuid4().hex,
                 "write" if write else "read",
                 label if write else None,
                 list(fields),
+                user_id,
             ),
         ).fetchone()["id"]
         conn.execute("INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key, label))
@@ -270,9 +287,53 @@ def custom_scope(conn):
             default_label_id=str(label) if write else None,
             label_ids=(str(label),),
             fields=frozenset(fields),
+            user_id=user_id,
         )
 
     return make
+
+
+def make_key(
+    conn,
+    name: str,
+    user_id: str | None = None,
+    *,
+    access: str = "read",
+    key_hash: str | None = None,
+    fields=(),
+    default_label_id: str | None = None,
+    kind: str = "agent",
+    person_id: str | None = None,
+    labels=(),
+    active: bool = True,
+) -> str:
+    """Make a key row for one user, as the tests did with a direct INSERT before
+    migration 0030 (step 1 of the multi-user plan). One shared helper keeps the
+    test diff small.
+
+    Without a user_id the key belongs to the one user of the database. Each entry
+    of `labels` gets a key_labels row. The function returns the ID of the key.
+    The database must run migration 0030 or later; the migration tests that run
+    an older migration keep their direct INSERTs.
+    """
+    if user_id is None:
+        row = conn.execute("SELECT id FROM users").fetchone()
+        assert row is not None, "the database has no user; give the user_id"
+        user_id = str(row["id"])
+    if key_hash is None:
+        key_hash = uuid.uuid4().hex
+    row = conn.execute(
+        "INSERT INTO keys (name, key_hash, access, kind, default_label_id, fields,"
+        " person_id, active, user_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " RETURNING id",
+        (name, key_hash, access, kind, default_label_id, list(fields), person_id, active, user_id),
+    ).fetchone()
+    key_id = str(row["id"])
+    for label_id in labels:
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id) VALUES (%s, %s)", (key_id, label_id)
+        )
+    return key_id
 
 
 @pytest.fixture
@@ -283,3 +344,134 @@ def names(world: World):
         return {world.name_of(r["person"]["id"]) for r in answer["items"]}
 
     return convert
+
+
+# --- the login of the web tests (step 2) -------------------------------------------------
+#
+# The web app acts through sessions, not through a key header. The web tests make
+# a user whose web key copies the scope of an old key, give it the dev password,
+# and log the client in through the real login route.
+
+
+def web_user(pool, key_value: str, cache: dict) -> tuple[str, str]:
+    """A user for a session that acts through the scope of the key with the given
+    value. Return (login_name, password). The caller holds the cache: the helper
+    makes each user once per key value.
+
+    Two paths, as the store does it (step 2):
+
+    - The key is of the kind person and belongs to a user that already holds a
+      web key with the same scope (labels, access, fields, default label): the
+      session acts through that web key, and the login is the user of the key.
+      This is the seed user `owner` with its `ui` key: the user owns the labels,
+      so the admin pages work. An agent key never takes this path: the cap of
+      step 1 gives its session the role member.
+    - Otherwise the helper makes a new user whose web key copies the scope of the
+      key, and sets the dev password of the seed. An agent key acts as member.
+      A person key takes the role of its user."""
+    if key_value in cache:
+        return cache[key_value]
+    with pool.connection() as conn:
+        row = conn.execute(
+            "SELECT k.id, k.kind, k.access, k.fields, k.default_label_id, k.user_id,"
+            " u.login_name, u.role AS user_role, u.password_hash"
+            " FROM keys k JOIN users u ON u.id = k.user_id"
+            " WHERE k.key_hash = %s",
+            (hash_key(key_value),),
+        ).fetchone()
+        assert row is not None, "the key value is not in the database"
+        src_labels = {
+            str(r["label_id"])
+            for r in conn.execute("SELECT label_id FROM key_labels WHERE key_id = %s", (row["id"],))
+        }
+        web = conn.execute(
+            "SELECT k.access, k.fields, k.default_label_id,"
+            " coalesce(array_agg(kl.label_id) FILTER (WHERE kl.label_id IS NOT NULL),"
+            " '{}') AS labels"
+            " FROM keys k LEFT JOIN key_labels kl ON kl.key_id = k.id"
+            " WHERE k.user_id = %s AND k.is_web_key"
+            " GROUP BY k.id",
+            (row["user_id"],),
+        ).fetchone()
+        if (
+            web is not None
+            and row["kind"] == "person"
+            and {str(x) for x in web["labels"]} == src_labels
+            and set(web["fields"]) == set(row["fields"])
+            and web["access"] == row["access"]
+            and (str(web["default_label_id"]) if web["default_label_id"] else None)
+            == (str(row["default_label_id"]) if row["default_label_id"] else None)
+        ):
+            # The user of the key holds a web key with the same scope: log in as
+            # this user. The seed user holds the dev password of the seed.
+            if row["password_hash"] is None:
+                conn.execute(
+                    "UPDATE users SET password_hash = %s WHERE id = %s",
+                    (login.hash_password(seed.DEV_PASSWORD), row["user_id"]),
+                )
+                conn.commit()
+            cache[key_value] = (row["login_name"], seed.DEV_PASSWORD)
+            return cache[key_value]
+        role = "member" if row["kind"] == "agent" else row["user_role"]
+        login_name = f"webtest-{uuid.uuid4().hex[:10]}"
+        user_id = add_user(conn, login=login_name, full_name="Web Test", role=role)
+        conn.execute(
+            "UPDATE keys SET access = %s, fields = %s, default_label_id = %s"
+            " WHERE user_id = %s AND is_web_key",
+            (row["access"], list(row["fields"]), row["default_label_id"], user_id),
+        )
+        web_key_id = conn.execute(
+            "SELECT id FROM keys WHERE user_id = %s AND is_web_key", (user_id,)
+        ).fetchone()["id"]
+        conn.execute("DELETE FROM key_labels WHERE key_id = %s", (web_key_id,))
+        # The labels of the source key are private labels of its user. The new user
+        # can hold them only when the label is shared and the new user is an active
+        # member, as the guard on key_labels (migration 0032) holds. The helper makes
+        # each label shared, gives its own user the role admin, so the user keeps the
+        # label, and gives the new user the role member. This is the bridge of the
+        # single-user seed into the multi-user world, and it is idempotent: a label
+        # that is shared already keeps its state, and a member row stays.
+        src_rows = conn.execute(
+            "SELECT label_id FROM key_labels WHERE key_id = %s", (row["id"],)
+        ).fetchall()
+        for r in src_rows:
+            conn.execute(
+                "UPDATE label_access SET kind = 'shared' WHERE label_id = %s AND kind = 'private'",
+                (r["label_id"],),
+            )
+            conn.execute(
+                "INSERT INTO label_members (label_id, user_id, role) VALUES (%s, %s, 'admin')"
+                " ON CONFLICT DO NOTHING",
+                (r["label_id"], row["user_id"]),
+            )
+            conn.execute(
+                "INSERT INTO label_members (label_id, user_id, role) VALUES (%s, %s, 'member')"
+                " ON CONFLICT DO NOTHING",
+                (r["label_id"], user_id),
+            )
+        conn.execute(
+            "INSERT INTO key_labels (key_id, label_id)"
+            " SELECT %s, label_id FROM key_labels WHERE key_id = %s",
+            (web_key_id, row["id"]),
+        )
+        conn.execute(
+            "UPDATE users SET password_hash = %s WHERE id = %s",
+            (login.hash_password(seed.DEV_PASSWORD), user_id),
+        )
+        conn.commit()
+    cache[key_value] = (login_name, seed.DEV_PASSWORD)
+    return cache[key_value]
+
+
+def login_as(client, login_name: str, password: str, origin: str) -> None:
+    """Log the client in through the real login route (step 2). The login page
+    gives the bootstrap token of the anonymous form."""
+    html = client.get("/login").text
+    match = re.search(r'name="csrf_token" value="([0-9a-f]+)"', html)
+    assert match
+    answer = client.post(
+        "/login",
+        data={"csrf_token": match.group(1), "login_name": login_name, "password": password},
+        headers={"Origin": origin},
+    )
+    assert answer.status_code == 303, answer.text

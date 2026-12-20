@@ -1,0 +1,18 @@
+{# The card of the Merge page (step 3 of the help plan). At most 80 words. #}
+{# The card holds the role and the flags of the page only: no data of the #}
+{# store (the leak rule, the plan part 1). The help link comes in PR B of #}
+{# step 3, with the text of the help. #}
+<h2>This page</h2>
+<p>Two records of one person, side by side, with the fields that disagree.</p>
+<h2>You can</h2>
+<ul>
+  <li>Select the record that stays and the record that you merge.</li>
+  {% if scope and scope.can_write %}
+  <li>Select one value for each field that disagrees.</li>
+  <li>Merge the two records.</li>
+  {% endif %}
+</ul>
+<h2>Good to know</h2>
+<p>When two names disagree, the name that does not stay becomes a nickname of the record that stays.</p>
+<h2>Read the help</h2>
+<p><a href="/help/duplicates#merge-the-two-records">Duplicates</a></p>

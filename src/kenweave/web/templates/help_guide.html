@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ guide.title }}{% endblock %}
+{% block content %}
+{# One guide (step 1 of the help plan): the rendered Markdown of #}
+{# docs/guides/, with an id on each h2 heading (the cards link to the id). #}
+{# The renderer holds raw HTML off, so body_html holds no script and no #}
+{# inline style, and the CSP stays script-src 'self'. #}
+<h1>{{ guide.title }}</h1>
+<p class="muted small"><a href="/help">All help pages</a></p>
+<article class="guide-body">{{ body_html | safe }}</article>
+{% endblock %}

@@ -2,6 +2,7 @@
 {% block title %}Vocabulary{% endblock %}
 {% block content %}
 <h1>Vocabulary</h1>
+{% include "help/fold.html" %}
 <p class="muted">The word lists of the store. A scheme is one list, for example the place categories or the roles. The page of a scheme holds the terms, and the forms to add and to edit them. The tool and the other tools use the codes.</p>
 {% if error %}<p class="alert alert-error">{{ error.message }}</p>{% endif %}
 <table class="table table-compact">

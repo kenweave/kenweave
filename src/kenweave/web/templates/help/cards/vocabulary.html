@@ -1,0 +1,10 @@
+{# The card of the Vocabulary page (step 1 of the help plan). At most 80 #}
+{# words; the card holds the role and the flags of the page only (the leak #}
+{# rule, the plan part 1). #}
+<h2>This page</h2>
+<p>The word lists of the store, the schemes, with the terms of each.</p>
+<h2>You can</h2>
+<ul>
+  <li>Open the terms of one scheme.</li>
+  {% if scope and scope.can_write %}<li>Add a scheme.</li>{% endif %}
+</ul>

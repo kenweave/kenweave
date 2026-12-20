@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{# The page All keys (the item names of 2026-12-17; the menus build of #}
+{# 2026-12-16): the list of the keys of the other users moved from the page #}
+{# /keys to here. It shows the name, the user, the kind and the state only: #}
+{# the labels, the default label and the field groups of a key of another #}
+{# user stay hidden, because a label name can be a private name (the leak #}
+{# rule of step 4). #}
+{% block title %}All keys{% endblock %}
+{% block content %}
+<h1>All keys</h1>
+{% include "help/fold.html" %}
+<p class="muted">The keys of every user of the install, also the keys of the admin. The list shows the name, the user, the kind and the state only. An own key opens the page of the user. A key of another user opens the restricted admin page. The web keys show with the state only and no button.</p>
+<p class="muted">An admin disables a key of another user, for example after a leak. The owner enables the own key, or gives the key a new value.</p>
+{% if not admin_writes %}<p class="muted">Changes on these keys need the role admin, write access, and KENWEAVE_UI_ADMIN_WRITES=1 in the install.</p>{% endif %}
+<div class="table-wrap">
+<table class="table table-compact">
+  <tr><th>Name</th><th>User</th><th>Kind</th><th>State</th></tr>
+  {% for k in all_keys %}
+  <tr>
+    {% if k.is_web_key %}
+    <td>Web key</td>
+    {% elif k.own %}
+    <td><a href="/keys/{{ k.name }}"><code>{{ k.name }}</code></a>{% if k.old_web_key %} <span class="muted">old web key, before the login</span>{% endif %}</td>
+    {% else %}
+    <td><a href="/admin/keys/{{ k.id }}"><code>{{ k.name }}</code></a>{% if k.old_web_key %} <span class="muted">old web key, before the login</span>{% endif %}</td>
+    {% endif %}
+    <td>{{ k.user }}</td>
+    <td>{{ k.kind }}</td>
+    <td>{{ "active" if k.active else "disabled" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}

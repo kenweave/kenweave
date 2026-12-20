@@ -5,7 +5,7 @@ import datetime as dt
 import pytest
 
 from kenweave import service
-from kenweave.merge import merge_person
+from kenweave.merge import merge_person, merge_preview
 
 D = dt.date
 
@@ -270,6 +270,13 @@ def test_a_hidden_duplicate_end_is_resolved_without_a_report(conn, scope_of, ids
             "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
             (pid, scope.label_ids[0]),
         )
+    # Plan line 117: a merge where the merged record has a label the key does not
+    # hold is refused. The family label of the creation goes from the merged record,
+    # so the merge goes through.
+    conn.execute(
+        "DELETE FROM entity_labels WHERE entity_id = %s AND label_id = %s",
+        (gone, ids["label:family"]),
+    )
     out = merge(conn, scope, keep, gone)
     assert out["status"] == "merged"
     assert out["moved"]["relations"] == 0  # the gym is hidden, so it is not counted
@@ -365,7 +372,11 @@ def test_a_preferred_channel_moves_if_the_staying_record_has_none(conn, scope_of
     assert got == [{"kind": "phone", "value": "+319", "preferred": True}]
 
 
-def test_labels_only_the_labels_that_the_key_holds_move(conn, scope_of, ids):
+def test_a_merge_with_a_label_the_key_does_not_hold_is_refused(conn, scope_of, ids):
+    # Plan line 117 of the multi-user plan (step 3): the staying record gets only
+    # the labels of the merged record that the key holds. A merge where the merged
+    # record has other labels waits for the proposals of a later plan. Until then,
+    # the store refuses it with the same answer as a hidden record.
     family_bot = scope_of("family-bot")
     keep, gone = person(conn, family_bot, name="Lab A"), person(conn, family_bot, name="Lab A")
     # A label that the family bot does not hold.
@@ -373,16 +384,18 @@ def test_labels_only_the_labels_that_the_key_holds_move(conn, scope_of, ids):
         "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
         (gone, ids["label:leak-test"]),
     )
-    conn.execute(
-        "INSERT INTO entity_labels (entity_id, label_id) VALUES (%s, %s)",
-        (gone, ids["label:daycare"]),
-    )
-    out = merge(conn, family_bot, keep, gone)
+    assert code_of(conn, family_bot, keep, gone) == "not_found"
+    # The preview gives the same answer: the check is one helper for both.
+    with pytest.raises(service.StoreError) as error:
+        merge_preview(conn, family_bot, keep, gone)
+    assert error.value.code == "not_found"
+    # Nothing changed: both records stay, with their labels.
+    assert exists(conn, keep) and exists(conn, gone)
     got = {
         str(r["label_id"])
-        for r in conn.execute("SELECT label_id FROM entity_labels WHERE entity_id = %s", (keep,))
+        for r in conn.execute("SELECT label_id FROM entity_labels WHERE entity_id = %s", (gone,))
     }
-    assert got == {ids["label:family"], ids["label:daycare"]} and out["moved"]["labels"] == 2
+    assert got == {ids["label:family"], ids["label:leak-test"]}
 
 
 # --- scope -------------------------------------------------------------------------------
@@ -431,6 +444,14 @@ def test_the_leak_rule_holds_after_a_merge(conn, scope_of, ids, custom_scope):
             " ON CONFLICT DO NOTHING",
             (pid, wide.label_ids[0]),
         )
+    # Plan line 117: a merge where the merged record has a label the key does not
+    # hold is refused. The family label of the creation goes from the merged record,
+    # so the merge goes through. The staying record keeps the family label, and the
+    # family bot sees the path at the end of the test.
+    conn.execute(
+        "DELETE FROM entity_labels WHERE entity_id = %s AND label_id = %s",
+        (gone, ids["label:family"]),
+    )
     out = merge(conn, wide, keep, gone, resolve={"name": "keep"})
     assert out["moved"]["relations"] == 0
     assert service.related(conn, wide, keep, "grandparent")["items"] == []
