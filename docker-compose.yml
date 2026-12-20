@@ -2,6 +2,7 @@
 services:
   db:
     image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    restart: unless-stopped
     environment:
       POSTGRES_USER: people
       POSTGRES_PASSWORD: people-dev
@@ -22,6 +23,7 @@ services:
   # Start it with `docker compose up -d test-db`.
   test-db:
     image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    restart: unless-stopped
     environment:
       POSTGRES_USER: people
       POSTGRES_DB: people
@@ -39,6 +41,7 @@ services:
     build: .
     # Both services use this image, so Compose builds it one time.
     image: kenweave:local
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -56,6 +59,7 @@ services:
   # The web app. It has no login. It listens on the host loopback address only.
   ui:
     image: kenweave:local
+    restart: unless-stopped
     command: ["kenweave", "--transport", "ui", "--host", "0.0.0.0"]
     depends_on:
       db:

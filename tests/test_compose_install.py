@@ -90,6 +90,14 @@ def test_with_the_profile_in_the_env_file_the_db_is_there(tmp_path):
     assert "db" in config["services"]
 
 
+def test_each_service_has_the_restart_policy(tmp_path):
+    # The host may reboot, and the stack must start again (the guide): every
+    # service of the install file holds the policy unless-stopped.
+    config = _config(tmp_path, {**_base_env(), "COMPOSE_PROFILES": "db"})
+    for name in ("db", "store", "ui"):
+        assert config["services"][name].get("restart") == "unless-stopped"
+
+
 def _env_map(config: dict, service: str) -> dict[str, str]:
     """The environment of a service as a dict (the config holds a dict or a list)."""
     env = config["services"][service]["environment"]

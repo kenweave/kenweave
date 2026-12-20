@@ -86,7 +86,7 @@ Download `install.sh` from the release of the tag in the [kenweave repo](https:/
 
 ```
 cd ~
-KENWEAVE_TAG=v0.3.0
+KENWEAVE_TAG=v0.3.1
 curl -fsSL -o install.sh "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/install.sh"
 ```
 
@@ -234,13 +234,15 @@ Then start the web app again, so it reads the new setting:
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
-The restart recreates the web app container. It ends no session: the sessions live in the database, and the browser of a logged-in user keeps its session. A change of `.env` that the store also reads (`KENWEAVE_PAGE_CARD`, `KENWEAVE_PAID_FEATURES`) makes this command recreate the store too, and a change of `.env.secrets` recreates the three containers of the install. The data survives each of these restarts.
+The restart recreates each container whose config changed, and this command targets only the web app. It ends no session: the sessions live in the database, and the browser of a logged-in user keeps its session. A change of a setting that the store reads (`KENWEAVE_PAGE_CARD`, `KENWEAVE_PAID_FEATURES`) needs a restart that targets the store, for example a plain `up -d` without a service name. A change of `.env.secrets` recreates each container whose config holds the file. The data survives each of these restarts.
 
 Check on the laptop (the check shows 200). The check asks the login page: the start page gives a 303 to a visitor without a session (step 6):
 
 ```
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/login
 ```
+
+The three services of the install hold the restart policy `unless-stopped`. After a reboot of the host, Docker starts the stack again, and the store and the web app answer as before.
 
 ## The admin writes of the web app
 
@@ -291,7 +293,13 @@ To use a license, put the line below in `~/kenweave/.env.secrets`, and restart t
 KENWEAVE_LICENSE_KEY=<token>
 ```
 
-The token is secret: the file `.env.secrets` has the mode 600, like the other secrets. The gate reads the license at the start: a new token needs a restart of the store and the web app. The CLI reads the license on every call, so the CLI sees a new token at once. This restart recreates the three containers of the install, for `.env.secrets` is the env file of all three. It ends no session (the note of step 9).
+The token is secret: the file `.env.secrets` has the mode 600, like the other secrets. The gate reads the license at the start: a new token needs a restart of the store and the web app:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d store ui
+```
+
+The CLI reads the license on every call, so the CLI sees a new token at once. This restart recreates each container whose config changed, and the command targets the store and the web app. The db stays, because the command targets no db. It ends no session (the note of step 9).
 
 At the limit, the store refuses a new user, or a user that becomes active again, with the error of the limit. The error gives the limit and the link of the licensing page, and it names no other user. No user stops when a license ends: each user keeps the login and the keys. Only a new user, or a user that becomes active again, needs the license.
 
@@ -313,17 +321,17 @@ An operator can set each setting without the web app, with the environment setti
 | `page_card` | `KENWEAVE_PAGE_CARD` | `on`, `off` |
 | `paid_features` | `KENWEAVE_PAID_FEATURES` | `on`, `off` |
 
-Put the line in `~/kenweave/.env`, with your value in place of `<value>`, and start the web app again:
+Put the line in `~/kenweave/.env`, with your value in place of `<value>`, and start the install again:
 
 ```
 KENWEAVE_PAGE_CARD=<value>
 ```
 
 ```
-docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
 ```
 
-The restart ends no session (the note of step 9). This setting also belongs to the store, so the command recreates the store too.
+The restart ends no session (the note of step 9). The setting belongs to the store and the web app, so this command recreates each container whose config changed, and that is the store and the web app. The db stays, for its settings did not change.
 
 The order of the sources stays: a row of the table `install_settings` (from the page or the CLI) wins, and the environment gives the default when there is no row. Without both the code holds the default. The default is `on` for the two toggles. A bad value stays out, and the default holds.
 
@@ -631,7 +639,19 @@ Expected: `normal install` or `--no-db install`.
 
 1. Read the release notes of the new tag. The notes of one tag are on `https://github.com/kenweave/kenweave/releases/tag/<tag>`, for example [v0.1.0](https://github.com/kenweave/kenweave/releases/tag/v0.1.0). The notes of each tag between the old and the new version count. The [list of the releases](https://github.com/kenweave/kenweave/releases) shows them all. A release with a breaking change says so under "Breaking changes". The version that runs is in the image lines of the Compose file of the install.
 
-2. Count the data first, and make a dump of the database. The count shows the rows of the store per type, and the step 7 runs the count again and compares the two counts. Keep the output of the count. The count of the normal install:
+2. Check that the stack runs, before the count. The check:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml ps
+```
+
+Expected: the containers of the install are running. When the stack does not run — the host was rebooted with an older Compose file without the restart policy, or a container stopped — start it:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
+```
+
+Then count the data, and make a dump of the database. The count shows the rows of the store per type, and the step 7 runs the count again and compares the two counts. Keep the output of the count. The count of the normal install:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml exec -T db psql -U kenweave -d kenweave -Atc 'SELECT type, count(*) FROM entities GROUP BY type ORDER BY type' </dev/null
@@ -666,10 +686,11 @@ For a --no-db install, make the dump with the tools of your Postgres.
 3. Check the local changes of the Compose file. The download of the step 4 replaces the file, so find the local changes before it. The command below reads the old tag from the image lines of the file, downloads the Compose file of that tag, and compares the two. The URL is the raw URL, not the release URL: the old tag may be a release without files (the releases up to v0.1.0), and the raw URL of the tag always holds the file of that tag:
 
 ```
-OLD_TAG=v$(grep -m 1 -o 'kenweave/kenweave:[^@}]*' ~/kenweave/docker-compose.yaml | cut -d: -f2) && echo "$OLD_TAG" && curl -fsSL -o /tmp/kw-old-compose.yaml "https://raw.githubusercontent.com/kenweave/kenweave/$OLD_TAG/docker-compose.install.yml" && diff /tmp/kw-old-compose.yaml ~/kenweave/docker-compose.yaml
+OLD_TAG=v$(grep -m 1 -o 'kenweave/kenweave:[^@}]*' ~/kenweave/docker-compose.yaml | cut -d: -f2) && echo "$OLD_TAG" && OLD_FILE=$(mktemp) && curl -fsSL -o "$OLD_FILE" "https://raw.githubusercontent.com/kenweave/kenweave/$OLD_TAG/docker-compose.install.yml" && diff "$OLD_FILE" ~/kenweave/docker-compose.yaml
+rm "$OLD_FILE"
 ```
 
-The command downloads the old Compose file to a temporary file first, and it runs the diff only when the download worked. When the download fails, the chain stops at the `curl`, and no diff appears. A failed download and a real difference stay apart.
+The command downloads the old Compose file to a file from `mktemp` first, and it runs the diff only when the download worked. When the download fails, the chain stops at the `curl`, and no diff appears. A failed download and a real difference stay apart. The second line removes the file after the diff. The line stands alone, so it runs whether the diff found a difference or not.
 
 Expected: the old tag, for example `v0.1.0`, and no difference. A difference in a comment line (a line that starts with `#`) does not count. In a `--no-db` install, the diff also shows the block `networks:` at the end of the file. That is correct: `install.sh` wrote it, and the step 4 writes it again.
 
@@ -678,7 +699,7 @@ When the diff shows another change, move each setting into `.env` (Compose reads
 4. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag from the release of the tag, in its place:
 
 ```
-KENWEAVE_TAG=v0.3.0
+KENWEAVE_TAG=v0.3.1
 if [ -e ~/kenweave/docker-compose.yaml.old ]
 then
   echo "docker-compose.yaml.old exists. Move it aside first, because the step overwrites it."
@@ -703,7 +724,9 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml pull
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d
 ```
 
-The store runs the new migrations at its start.
+The store runs the new migrations at its start. The upgrade to this release recreates all three containers of the normal install one time, for the image line changed for the store and the web app, and the new file holds the restart policy line that the older file lacks, so the db sees a change too. The data survives.
+
+The Compose file of the new tag holds the restart policy `unless-stopped` for the three services. After the upgrade, every service holds the policy, and after a reboot of the host, Docker starts the stack again. A later change of a setting recreates each container whose config changed, and no other container.
 
 When the download of the step 4 or the pull fails, put the old Compose file back. The pull changes no container, so the old stack still runs:
 
@@ -724,7 +747,7 @@ Find the login name:
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave users list </dev/null
 ```
 
-Expected: one line per user, with the login, the role, the state, the count of the keys, the person and the full name. The line of the first user shows the role admin.
+Expected: one line per user, with the login, the role, the state, the count of the keys, the person and the full name. The person column shows the person that the user is linked to, or `-` without a person, and the full name column shows the full name of the user, or `-`. The line of the first user shows the role admin.
 
 Make the one-time link for the first user. Put the login in place of `<login>`:
 
@@ -734,15 +757,27 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store k
 
 Expected: the path of the link, `/link/<token>`. The command prints the path only. The full link is `http://127.0.0.1:<port>/link/<token>`, with the port of the web app (8090 by default). The setting KENWEAVE_WEB_URL in `~/kenweave/.env` makes the command print the full link. The link works one time and ends after 24 hours. A new link ends the older open links. The store sends no mail.
 
+After the upgrade, no one can log in to the web app yet. The first user has no password, and the login page refuses every password until the first user opens the one-time link, and the page sets the password. The one-time link is the way in.
+
 Reach the web app before you open the link. Step 9 holds the tunnel, and the setting KENWEAVE_UI_ALLOWED_HOSTS in `~/kenweave/.env` serves a port other than 8090 (with the restart of the web app of step 9). Open the full link in the browser, and set the password of the first user. The link page logs the user in at once: after the password the browser holds the session, and the start page shows. The login page serves a later visit.
 
-The key KENWEAVE_UI_KEY does nothing now. The upgrade found it at the start of the web app (step 5), and the web app wrote one notice in its log. The notice names no value. The notice is in the log of the ui container, not of the store:
+The key KENWEAVE_UI_KEY does nothing now. The upgrade found it at the start of the web app (step 5), and the web app wrote one notice in its log. The notice is in the log of the ui container, not of the store:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml logs ui
 ```
 
-The notice reads: "KENWEAVE_UI_KEY does nothing now. The web app uses the login. Remove the line from .env.secrets."
+The notice reads: "KENWEAVE_UI_KEY does nothing now. The web app uses the login. Remove the line from .env.secrets." The older releases used the value of the setting as the token of the first person key, and the web app found that key at the start. The notice names the key, and it names no value. With the person key `main` of the example of step 7, the notice reads:
+
+"The key 'main' was the key of the web app in an older release. Disable it unless a bot uses it."
+
+The first person key belongs to the first user, and a bot of the install may use it. When no bot uses the key, disable it, with the name of the notice in place of `<name>`:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave keys disable --name <name> </dev/null
+```
+
+The disabled key refuses every call, and `kenweave keys enable --name <name>` (in the store container, as the other key commands of this step) makes it active again.
 
 The line can go from `~/kenweave/.env.secrets`. Remove it with the command below (the command prints nothing):
 
@@ -763,7 +798,7 @@ Expected: the grep prints `0` (the grep ends with a non-zero code when it finds 
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
-The next start finds no setting, and the notice stays away. This command recreates the three containers of the install, for `.env.secrets` is the env file of all three. The data and the sessions survive. The tunnel of the step 9 now shows the login page for a visitor without a session. The browser of the first user holds the session from the link already.
+The next start finds no setting, and the notice stays away. The command brings up the web app and its dependencies, and the sed changed `.env.secrets`, which each service of the normal install holds in its config, so the command recreates the web app, the store, and the db. The data and the sessions survive. The tunnel of the step 9 now shows the login page for a visitor without a session. The browser of the first user holds the session from the link already.
 
 When the check fails: `users link` names a login that does not exist. Run `users list` again, and pick the login of the line with the role admin. The link page gives 404 when the link is used, ended or unknown: make a new link with `users link`.
 

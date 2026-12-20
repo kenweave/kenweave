@@ -13,10 +13,22 @@ from .admin_cli import is_admin_command
 from .db import database_conninfo, make_pool
 from .errors import StoreError
 from .migrate import migrate
-from .scope import authenticate
+from .scope import authenticate, hash_key
 from .server import build_app, build_server, current_scope, mcp_hosts
 from .settings import setting
 from .web.app import build_ui_app
+
+
+def _ui_key_name(conn: psycopg.Connection, value: str) -> str | None:
+    """The name of the key that holds the given value, or None.
+
+    The older releases used the value of KENWEAVE_UI_KEY as the token of the first
+    person key, and the web app read the value at start. The lookup hashes the value
+    (scope.hash_key) and compares the hashes, so the value stays in the query
+    parameter, and the log names the key only, never the value.
+    """
+    row = conn.execute("SELECT name FROM keys WHERE key_hash = %s", (hash_key(value),)).fetchone()
+    return row["name"] if row else None
 
 
 def main() -> None:
@@ -60,12 +72,22 @@ def main() -> None:
     pool = make_pool()
     if args.transport == "ui":
         # KENWEAVE_UI_KEY goes (step 2): the web app uses the login. A value at
-        # start gets one warning that the setting does nothing now.
-        if os.environ.get("KENWEAVE_UI_KEY") or os.environ.get("PEOPLE_UI_KEY"):
+        # start gets one warning that the setting does nothing now. The older
+        # releases used the value as the token of the first person key, and the
+        # warning names that key. The log names the key, never the value.
+        ui_key = os.environ.get("KENWEAVE_UI_KEY") or os.environ.get("PEOPLE_UI_KEY")
+        if ui_key:
             logging.getLogger("kenweave").warning(
                 "KENWEAVE_UI_KEY does nothing now. The web app uses the login."
                 " Remove the line from .env.secrets."
             )
+            with pool.connection() as conn:
+                name = _ui_key_name(conn, ui_key)
+            if name is not None:
+                logging.getLogger("kenweave").warning(
+                    f"The key '{name}' was the key of the web app in an older release."
+                    " Disable it unless a bot uses it."
+                )
         uvicorn.run(
             build_ui_app(pool),
             host=args.host or "127.0.0.1",
