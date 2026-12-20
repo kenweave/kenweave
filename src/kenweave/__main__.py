@@ -63,8 +63,8 @@ def main() -> None:
         # start gets one warning that the setting does nothing now.
         if os.environ.get("KENWEAVE_UI_KEY") or os.environ.get("PEOPLE_UI_KEY"):
             logging.getLogger("kenweave").warning(
-                "KENWEAVE_UI_KEY does nothing now. The web app uses the login"
-                " (step 2 of the multi-user plan)."
+                "KENWEAVE_UI_KEY does nothing now. The web app uses the login."
+                " Remove the line from .env.secrets."
             )
         uvicorn.run(
             build_ui_app(pool),
