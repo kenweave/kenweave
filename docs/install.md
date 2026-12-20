@@ -86,7 +86,7 @@ Download `install.sh` from the release of the tag in the [kenweave repo](https:/
 
 ```
 cd ~
-KENWEAVE_TAG=v0.3.0-rc1
+KENWEAVE_TAG=v0.3.0
 curl -fsSL -o install.sh "https://github.com/kenweave/kenweave/releases/download/$KENWEAVE_TAG/install.sh"
 ```
 
@@ -208,7 +208,7 @@ The web app has a login (step 2), and it listens on the loopback address only. F
 ssh -L 8090:127.0.0.1:8090 <server>
 ```
 
-Expected: `http://127.0.0.1:8090` shows the login page. The first user sets the password with the one-time link that the install printed in its output. The link works one time and ends after 24 hours. The store sends no mail. To make a new link, run `kenweave users link <login>` in the store container. Log in with the login name of the first user and the password of the link.
+Expected: `http://127.0.0.1:8090` shows the login page. The first user sets the password with the one-time link that the install printed in its output. The link works one time and ends after 24 hours. The store sends no mail. To make a new link, run `kenweave users link <login>` in the store container. The link page logs the user in at once: after the password the browser holds the session, and the start page shows. The login page serves a later visit, with the login name of the first user and the new password.
 
 Check that the page shows the right install: after the login, the top of the page shows the login name of the user. The page of another program shows no such line.
 
@@ -234,10 +234,12 @@ Then start the web app again, so it reads the new setting:
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
-Check on the laptop (the check shows 200):
+The restart recreates the web app container. It ends no session: the sessions live in the database, and the browser of a logged-in user keeps its session. A change of `.env` that the store also reads (`KENWEAVE_PAGE_CARD`, `KENWEAVE_PAID_FEATURES`) makes this command recreate the store too, and a change of `.env.secrets` recreates the three containers of the install. The data survives each of these restarts.
+
+Check on the laptop (the check shows 200). The check asks the login page: the start page gives a 303 to a visitor without a session (step 6):
 
 ```
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:<port>/login
 ```
 
 ## The admin writes of the web app
@@ -259,7 +261,7 @@ KENWEAVE_UI_ADMIN_WRITES=1
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
-Only the value 1 turns the writes on. To turn them off, remove the line from `.env`, and start the web app again. The settings of the web app go into `.env`, not into `.env.secrets`, because they are not secret.
+Only the value 1 turns the writes on. To turn them off, remove the line from `.env`, and start the web app again. The settings of the web app go into `.env`, not into `.env.secrets`, because they are not secret. The restart ends no session (the note of step 9).
 
 ## The web app behind HTTPS
 
@@ -275,7 +277,7 @@ docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 
 With the setting on, the session cookie and the form cookie get the flag Secure, and every answer gets the header Strict-Transport-Security. The web app also accepts the https form of its hosts for the Origin check of the forms.
 
-Set the setting only when the web app answers over HTTPS. A browser drops the Secure cookies on plain http, and then the login does not work. Keep the setting off for the loopback install with the SSH tunnel.
+Set the setting only when the web app answers over HTTPS. A browser drops the Secure cookies on plain http, and then the login does not work. Keep the setting off for the loopback install with the SSH tunnel. The restart ends no session (the note of step 9).
 
 ## The free limit and the license
 
@@ -289,7 +291,7 @@ To use a license, put the line below in `~/kenweave/.env.secrets`, and restart t
 KENWEAVE_LICENSE_KEY=<token>
 ```
 
-The token is secret: the file `.env.secrets` has the mode 600, like the other secrets. The gate reads the license at the start: a new token needs a restart of the store and the web app. The CLI reads the license on every call, so the CLI sees a new token at once.
+The token is secret: the file `.env.secrets` has the mode 600, like the other secrets. The gate reads the license at the start: a new token needs a restart of the store and the web app. The CLI reads the license on every call, so the CLI sees a new token at once. This restart recreates the three containers of the install, for `.env.secrets` is the env file of all three. It ends no session (the note of step 9).
 
 At the limit, the store refuses a new user, or a user that becomes active again, with the error of the limit. The error gives the limit and the link of the licensing page, and it names no other user. No user stops when a license ends: each user keeps the login and the keys. Only a new user, or a user that becomes active again, needs the license.
 
@@ -321,17 +323,19 @@ KENWEAVE_PAGE_CARD=<value>
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
+The restart ends no session (the note of step 9). This setting also belongs to the store, so the command recreates the store too.
+
 The order of the sources stays: a row of the table `install_settings` (from the page or the CLI) wins, and the environment gives the default when there is no row. Without both the code holds the default. The default is `on` for the two toggles. A bad value stays out, and the default holds.
 
 A change on the page works for the next page. No restart is necessary. The store keeps each setting in one row of the table `install_settings` (migration 0034). A row is made after a change, and only then: a save of the value that already holds writes no row. Each change on the page writes an audit row with the user of the session.
 
 The page shows the source of each value: `default` (the code), `.env` (the environment setting) or `page` (a row of the table, from this page or the CLI). When a row exists and the environment sets another value, the page says so: the row wins. Change one of the two values, or remove the line from `.env`.
 
-The CLI shows and sets the same values:
+The CLI shows and sets the same values. The commands run in the store container:
 
 ```
-kenweave settings list
-kenweave settings set page_card off
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave settings list </dev/null
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave settings set page_card off </dev/null
 ```
 
 `settings list` shows the name, the value and the source of each setting, with the same three sources. A set writes the row only when the value changes. The CLI writes no audit rows, because the operator has no key. Only the page writes them.
@@ -674,7 +678,7 @@ When the diff shows another change, move each setting into `.env` (Compose reads
 4. Put the tag of the new release in `KENWEAVE_TAG`. Keep the old Compose file, and download the Compose file of the new tag from the release of the tag, in its place:
 
 ```
-KENWEAVE_TAG=v0.3.0-rc1
+KENWEAVE_TAG=v0.3.0
 if [ -e ~/kenweave/docker-compose.yaml.old ]
 then
   echo "docker-compose.yaml.old exists. Move it aside first, because the step overwrites it."
@@ -728,15 +732,38 @@ Make the one-time link for the first user. Put the login in place of `<login>`:
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave users link <login> </dev/null
 ```
 
-Expected: the link `/link/<token>`, or the full link when the setting KENWEAVE_WEB_URL names the address of the web app. The link works one time and ends after 24 hours. A new link ends the older open links. The store sends no mail. Open the link in the browser, and set the password of the first user.
+Expected: the path of the link, `/link/<token>`. The command prints the path only. The full link is `http://127.0.0.1:<port>/link/<token>`, with the port of the web app (8090 by default). The setting KENWEAVE_WEB_URL in `~/kenweave/.env` makes the command print the full link. The link works one time and ends after 24 hours. A new link ends the older open links. The store sends no mail.
 
-The key KENWEAVE_UI_KEY does nothing now. It can go from `~/kenweave/.env.secrets`: remove the line, and start the web app again:
+Reach the web app before you open the link. Step 9 holds the tunnel, and the setting KENWEAVE_UI_ALLOWED_HOSTS in `~/kenweave/.env` serves a port other than 8090 (with the restart of the web app of step 9). Open the full link in the browser, and set the password of the first user. The link page logs the user in at once: after the password the browser holds the session, and the start page shows. The login page serves a later visit.
+
+The key KENWEAVE_UI_KEY does nothing now. The upgrade found it at the start of the web app (step 5), and the web app wrote one notice in its log. The notice names no value. The notice is in the log of the ui container, not of the store:
+
+```
+docker compose -p kenweave -f ~/kenweave/docker-compose.yaml logs ui
+```
+
+The notice reads: "KENWEAVE_UI_KEY does nothing now. The web app uses the login. Remove the line from .env.secrets."
+
+The line can go from `~/kenweave/.env.secrets`. Remove it with the command below (the command prints nothing):
+
+```
+sed -i '/^KENWEAVE_UI_KEY=/d' ~/kenweave/.env.secrets
+```
+
+Check that the line is gone and that the mode of the file stays 600:
+
+```
+grep -c '^KENWEAVE_UI_KEY=' ~/kenweave/.env.secrets
+stat -c '%a' ~/kenweave/.env.secrets
+```
+
+Expected: the grep prints `0` (the grep ends with a non-zero code when it finds no line, and that is correct here), and the stat prints `600`. Then start the web app again:
 
 ```
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml up -d ui
 ```
 
-The store writes one notice in the log when it finds the setting, and the notice names no value. The tunnel of the step 9 now shows the login page. Log in with the login name of the first user and the password of the link.
+The next start finds no setting, and the notice stays away. This command recreates the three containers of the install, for `.env.secrets` is the env file of all three. The data and the sessions survive. The tunnel of the step 9 now shows the login page for a visitor without a session. The browser of the first user holds the session from the link already.
 
 When the check fails: `users link` names a login that does not exist. Run `users list` again, and pick the login of the line with the role admin. The link page gives 404 when the link is used, ended or unknown: make a new link with `users link`.
 
@@ -746,7 +773,16 @@ When the check fails: `users link` names a login that does not exist. Run `users
 docker compose -p kenweave -f ~/kenweave/docker-compose.yaml run --rm -T store kenweave keys list </dev/null
 ```
 
-Expected: the store answers, and the keys and the data are the same as before.
+Expected: the store answers. The old keys stay, and each user holds one new key: the key `web`. The migration 0031 made this hidden web key for each user, and a session acts through it. The page "My keys" shows no web key, and the command `keys list` shows it. The form of the list also changed: the third column shows the user of the key, and not the role. The role lives on the user now, and the command `users list` of step 6 shows it. For example, an install with the person key `main` and the two bot keys:
+
+```
+family-bot	write	main	agent	active	labels=family	default=family	person=-	fields=address,birthday,channels,gender,notes,properties,relations
+network-bot	write	main	agent	active	labels=work	default=work	person=-	fields=address,birthday,channels,gender,notes,properties,relations
+main	write	main	person	active	labels=family,work	default=family	person=-	fields=address,birthday,channels,gender,notes,properties,relations
+web	write	main	person	active	labels=family,work	default=family	person=-	fields=address,birthday,channels,gender,notes,properties,relations
+```
+
+The columns are the name, the access, the user, the kind, the state, the labels, the default label, the person and the field groups. The count of the step 2 must show the same numbers as before (the end of this step).
 
 An upgrade that changes the tools needs a restart and a new session for every agent that uses the store. The release notes of the new tag say so (the step 1).
 

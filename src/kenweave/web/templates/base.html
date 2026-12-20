@@ -19,6 +19,12 @@
     <img src="{{ static_url('design/horizontal-logo-light.webp') }}" alt="" class="logo-light" width="640" height="226">
     <img src="{{ static_url('design/horizontal-logo-dark.webp') }}" alt="" class="logo-dark" width="640" height="226">
   </a>
+  {# The main menu shows with a session only (the install tests of #}
+  {# 0.3.0-rc1): a visitor without a session reaches the login page and #}
+  {# the one-time link page, and the links of the data pages give the 303 #}
+  {# of the login. The brand and the theme toggle stay, and the two pages #}
+  {# keep working. #}
+  {% if scope %}
   <div class="navbar-links">
     {{ nav('/', 'People', ('/people', '/merge', '/import', '/vcard')) }}
     {{ nav('/households', 'Households and places', ('/places',)) }}
@@ -27,6 +33,7 @@
     {{ nav('/suggestions', 'Suggestions', ()) }}
     {% if scope and scope.role == "admin" %}{{ nav('/review', 'Review', ()) }}{% endif %}
   </div>
+  {% endif %}
   <div class="navbar-end">
     {% if scope %}
     {# The user menu (the menus build of 2026-12-16): <details> without a script, #}

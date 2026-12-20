@@ -169,6 +169,28 @@ def test_the_login_page_shows_the_form(pool, world):
     assert 'type="password"' in html
 
 
+def test_the_login_page_shows_no_main_menu_without_a_session(pool, world):
+    # The finding of the install tests of 0.3.0-rc1: the login page showed the
+    # full main menu to a visitor without a session. The links of the data
+    # pages give the 303 of the login for this visitor. The menu shows with a
+    # session only, and the form of the page keeps working.
+    client = make_client(pool)
+    html = client.get("/login").text
+    assert 'class="navbar-links"' not in html
+    assert 'href="/households"' not in html
+    assert 'name="login_name"' in html and 'name="password"' in html
+
+
+def test_the_main_menu_shows_with_a_session(pool, world):
+    # The other side of the finding of 0.3.0-rc1: a user with a session keeps
+    # the main menu.
+    client = make_client(pool)
+    assert do_login(client, "owner", DEV_PASSWORD).status_code == 303
+    html = client.get("/").text
+    assert 'class="navbar-links"' in html
+    assert 'href="/households"' in html
+
+
 def test_a_good_login_makes_a_session(pool, world):
     client = make_client(pool)
     r = do_login(client, "owner", DEV_PASSWORD)
@@ -699,6 +721,22 @@ def test_the_link_page_get_shows_the_form_and_uses_nothing(world, pool):
         assert row["used_at"] is not None
     # The token works one time only.
     assert make_client(pool).get(f"/link/{token}").status_code == 404
+
+
+def test_the_link_page_shows_no_main_menu_without_a_session(world, pool):
+    # The finding of the install tests of 0.3.0-rc1: the one-time link page
+    # showed the full main menu too. The visitor sets the password on this
+    # page, and the page holds no session yet.
+    user_id, _ = make_login_user(world, with_password=False)
+    now = login.utc_now()
+    with psycopg.connect(world.conninfo, row_factory=dict_row) as conn:
+        token = login.make_link(conn, user_id, now)
+        conn.commit()
+    client = make_client(pool)
+    html = client.get(f"/link/{token}").text
+    assert 'class="navbar-links"' not in html
+    assert 'href="/households"' not in html
+    assert 'name="new_password"' in html
 
 
 def test_a_link_ends_the_older_open_links_of_the_user(world):

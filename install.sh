@@ -33,7 +33,7 @@ set -euo pipefail
 # writes the tag of the release into this line, so the script downloads the Compose
 # file of its own release. The checkout holds the empty value: there the Compose file
 # sits next to the script, or the user gives --compose or sets KENWEAVE_TAG.
-RELEASE_TAG="v0.3.0-rc1"
+RELEASE_TAG="v0.3.0"
 
 # The standard input of the two `docker compose run` calls. docker compose run keeps
 # stdin open, also with -T. When a script runs install.sh (for example a here
@@ -344,10 +344,10 @@ if [ "$FINISH" = 0 ]; then
     echo "     docker network inspect kenweave_default -f '{{(index .IPAM.Config 0).Subnet}}'"
     echo
     echo "   The section 'Use an existing Postgres on this machine' in the guide:"
-    echo "   https://github.com/kenweave/kenweave/blob/main/docs/install.md"
+    echo "   https://github.com/kenweave/kenweave/blob/${RELEASE_TAG:-main}/docs/install.md"
     echo
     echo "5. Finish the install:"
-    echo "   bash install.sh --finish --dir $DIR"
+    echo "   bash install.sh --finish --yes --dir $DIR"
     exit 0
   fi
 else
@@ -433,9 +433,11 @@ for _ in $(seq 1 60); do
 done
 [ -n "$ok" ] ||\
   fail "the store did not answer /health within 60 seconds. Look at the logs: ${COMPOSE_CMD[*]} -p kenweave -f $COMPOSE_IN logs store. The install folder stays, with the keys and the settings of this run. Remove the install before a new run: the section 'Remove an install' in the guide: https://github.com/kenweave/kenweave/blob/main/docs/install.md"
+# The web app check. The start page "/" gives a 303 to a visitor without a
+# session (the login page), so the check asks the login page and expects 200.
 code=""
 for _ in $(seq 1 10); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/ 2>/dev/null || true)
+  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/login 2>/dev/null || true)
   [ "$code" = "200" ] && break
   sleep 1
 done
@@ -449,7 +451,7 @@ echo "The install is done. The next steps:"
 echo
 echo "1. The web app: http://127.0.0.1:8090"
 echo "   The first visit shows the login page. The one-time link above sets the"
-echo "   password of the first user; log in with it."
+echo "   password of the first user, and it logs the browser in at once."
 echo "   On a server, reach it from the laptop with an SSH tunnel:"
 echo "   ssh -L 8090:127.0.0.1:8090 <server>"
 echo
